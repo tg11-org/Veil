@@ -29,7 +29,8 @@ Phases finish when their exit criteria pass in automated tests. There are no dat
 - [x] Reconnection and network changes
 - [x] `veilctl connect`, `disconnect`, `reconnect`, `relay` and `dns leak-test`
 - [x] Adding and removing clients with `veilrelay peer`
-- [ ] Run on a real server and a real client
+- [x] Run on a real server
+- [ ] Run on a physical client
 
 Exit criteria, all in isolated network namespaces with packet capture on the external interface: no packet leaves outside the tunnel during connection, interruption, gateway failure, process kill, reconnection and disconnection; an unknown peer gets no reply; the original settings return.
 
