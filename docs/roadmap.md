@@ -20,21 +20,23 @@ Phases finish when their exit criteria pass in automated tests. There are no dat
 - [ ] Packages for Debian and Ubuntu
 - [ ] Policy lists that update by themselves, if users want them
 
-## Phase 2: Full tunnel
+## Phase 2: Full tunnel (0.2.0)
 
-- [ ] Relay: WireGuard interface, peers, forwarding and NAT on Linux
-- [ ] Cloak: WireGuard interface, routes for IPv4 and IPv6, DNS settings
-- [ ] Kill switch in nftables, installed before the tunnel and kept after a crash
-- [ ] Restore the original network settings after an intentional disconnect
-- [ ] Reconnection and network changes
-- [ ] `veilctl connect`, `disconnect`, `reconnect`, `relay` and `dns leak-test`
+- [x] Relay: WireGuard interface, peers, forwarding and NAT on Linux
+- [x] Cloak: WireGuard interface, routes for IPv4 and IPv6, DNS settings
+- [x] Kill switch in nftables, installed before the tunnel and kept after a crash
+- [x] Restore the original network settings after an intentional disconnect
+- [x] Reconnection and network changes
+- [x] `veilctl connect`, `disconnect`, `reconnect`, `relay` and `dns leak-test`
+- [x] Adding and removing clients with `veilrelay peer`
+- [ ] Run on a real server and a real client
 
 Exit criteria, all in isolated network namespaces with packet capture on the external interface: no packet leaves outside the tunnel during connection, interruption, gateway failure, process kill, reconnection and disconnection; an unknown peer gets no reply; the original settings return.
 
 ## Phase 3: Management
 
-- [ ] Peer provisioning and deployment automation
-- [ ] `veilctl service`, health monitoring, and packages for all components
+- [ ] Deployment automation
+- [ ] `veilctl service`, `relay test`, health monitoring, and packages for all components
 - [ ] Benchmarks of CPU, memory and throughput
 
 ## Phase 4: Platforms

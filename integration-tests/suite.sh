@@ -40,7 +40,8 @@ expect 0 veilctl dns flush
 expect 0 veilctl dns flush host.home.arpa
 # There is no network here, so resolving public names must fail.
 expect 1 veilctl dns test
-expect 69 veilctl connect
+expect 1 veilctl connect # this profile is dns-only
+expect 69 veilctl relay test
 expect 0 veilctl --json version
 grep -q '"umbra":{"version":"' /tmp/output
 

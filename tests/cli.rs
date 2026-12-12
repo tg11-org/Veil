@@ -36,13 +36,7 @@ fn veilctl(dir: &Path, components: Option<&Path>, args: &[&str]) -> Output {
 fn unavailable_commands_never_report_success() {
     let dir = TempDir::new().unwrap();
     for args in [
-        &["connect"][..],
-        &["disconnect"],
-        &["reconnect"],
-        &["dns", "leak-test"],
-        &["relay", "list"],
-        &["relay", "status"],
-        &["relay", "test"],
+        &["relay", "test"][..],
         &["service", "start"],
         &["service", "stop"],
         &["service", "restart"],
@@ -102,18 +96,76 @@ fn missing_components_are_reported() {
 }
 
 #[cfg(unix)]
-mod with_fake_umbra {
+mod with_fake_components {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
-    fn install(dir: &Path, reply: &str, exit: i32) {
-        let program = dir.join("veil-umbra");
-        std::fs::write(
-            &program,
-            format!("#!/bin/sh\necho '{reply}'\nexit {exit}\n"),
-        )
-        .unwrap();
+    fn install_program(dir: &Path, name: &str, script: &str) {
+        let program = dir.join(name);
+        std::fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    fn install(dir: &Path, reply: &str, exit: i32) {
+        install_program(dir, "veil-umbra", &format!("echo '{reply}'\nexit {exit}"));
+    }
+
+    /// A Cloak that records its arguments and always succeeds.
+    fn install_cloak(dir: &Path, kill_switch: bool) {
+        let reply = serde_json::json!({
+            "contract_version": 1, "component": "cloak", "ok": true,
+            "data": { "state": "connected", "settings": {
+                "endpoint": "203.0.113.10:51820", "kill_switch": kill_switch,
+                "ipv4": true, "ipv6": true, "restore_network_on_disconnect": true,
+                "intercept_standard_dns": true,
+            }},
+        });
+        let calls = dir.join("calls");
+        install_program(
+            dir,
+            "veil-cloak",
+            &format!("echo \"$*\" >>'{}'\necho '{reply}'", calls.display()),
+        );
+    }
+
+    #[test]
+    fn connects_only_with_the_protection_of_the_profile() {
+        let dir = TempDir::new().unwrap();
+        let run = |args: &[&str]| veilctl(dir.path(), Some(dir.path()), args);
+        let calls = || std::fs::read_to_string(dir.path().join("calls")).unwrap();
+        install_cloak(dir.path(), false);
+
+        run(&["init"]);
+        let output = run(&["connect"]);
+        assert_eq!(output.code, 1, "the profile is dns-only");
+
+        let example = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/full-tunnel.toml");
+        run(&["config", "import", example]);
+        run(&["profile", "select", "full-tunnel"]);
+        for command in ["connect", "reconnect"] {
+            let output = run(&[command]);
+            assert_eq!(output.code, 1);
+            let error = output.json["data"]["error"].as_str().unwrap().to_owned();
+            assert!(error.contains("kill_switch is false"), "{error}");
+        }
+        assert_eq!(run(&["doctor"]).code, 1);
+        assert!(!calls().contains(" up") && !calls().contains("reconnect"));
+
+        install_cloak(dir.path(), true);
+        assert_eq!(run(&["connect"]).code, 0);
+        assert_eq!(run(&["doctor"]).code, 0);
+        assert!(calls().contains("--json up"));
+        let status = run(&["status"]).json;
+        assert_eq!(status["data"]["tunnel"]["state"], "connected");
+        let list = run(&["relay", "list"]).json;
+        assert_eq!(list["data"]["gateways"][0]["active"], true);
+
+        // A damaged profile must not keep anyone from disconnecting.
+        let profile = dir.path().join("config/profiles/full-tunnel.toml");
+        std::fs::write(profile, "damaged").unwrap();
+        assert_eq!(run(&["reconnect"]).code, 1);
+        assert_eq!(run(&["disconnect"]).code, 0);
+        assert!(calls().ends_with("--json down\n"));
     }
 
     const RUNNING: &str = r#"{"contract_version":1,"component":"umbra","ok":true,"data":{"state":"running","settings":{"mode":"recursive","dnssec":true,"cache":true,"query_logging":false,"filtering":false}}}"#;
@@ -139,9 +191,17 @@ mod with_fake_umbra {
         let run = |args: &[&str]| veilctl(dir.path(), Some(dir.path()), args);
         install(dir.path(), RUNNING, 0);
         let example = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/full-tunnel.toml");
-        run(&["config", "import", example]);
-        assert_eq!(run(&["profile", "select", "full-tunnel"]).code, 0);
+        let text = std::fs::read_to_string(example).unwrap();
+        let file = dir.path().join("split.toml");
+        let text = text
+            .replace("\"full-tunnel\"", "\"split-tunnel\"")
+            .replace("split_tunnel = false", "split_tunnel = true");
+        std::fs::write(&file, text).unwrap();
+        install_cloak(dir.path(), true);
+        run(&["config", "import", file.to_str().unwrap()]);
+        assert_eq!(run(&["profile", "select", "split-tunnel"]).code, 0);
         assert_eq!(run(&["doctor"]).code, 1);
+        assert_eq!(run(&["connect"]).code, 69);
     }
 
     #[test]

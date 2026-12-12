@@ -37,7 +37,16 @@ A program must never report success for a feature that does not exist.
 | Command | Required data |
 | --- | --- |
 | `version` | `version`: the semantic version of the program |
-| `status` | `version`, and `state`: `running`, `unavailable` or `not-implemented` |
+| `status` | `version`, and `state` |
+
+| Component | Values of `state` |
+| --- | --- |
+| `umbra` | `running`, `unavailable` |
+| `cloak` | `disconnected`, `waiting`, `connected`, `blocked`, `damaged` |
+| `relay` | `stopped`, `running`, `damaged` |
+| `mist` | `not-implemented` |
+
+`damaged` means that protection is missing although it was started, so the exit status is 1.
 
 Umbra also provides these, which `veilctl dns` uses:
 
@@ -47,6 +56,15 @@ Umbra also provides these, which `veilctl dns` uses:
 | `query NAME [TYPE]` | `status` (the DNS response code), `authenticated` and `records` |
 | `test` | `checks`: a list of objects with `check`, `passed` and `detail` |
 | `cache flush NAME` or `cache flush --all` | `flushed` |
+
+Cloak also provides these:
+
+| Command | Data |
+| --- | --- |
+| `check`, `status` | `settings` with `endpoint`, `kill_switch`, `ipv4`, `ipv6`, `restore_network_on_disconnect` and `intercept_standard_dns` |
+| `up`, `reconnect` | `state`. They fail when the gateway does not answer, and traffic stays blocked |
+| `down`, `down --restore` | `notes`: a list of messages for people |
+| `leak-test` | `passed`, and `capture` with `tunnel_packets` and `leaks` |
 
 ## Compatibility
 

@@ -14,7 +14,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::component::{CONTRACT_VERSION, Component, Reply};
-use crate::config::{Mode, Profile};
+use crate::config::{DnsMode, Mode, Profile};
 use crate::store::Store;
 
 /// Exit status for features that do not exist yet (EX_UNAVAILABLE).
@@ -46,11 +46,15 @@ enum Command {
     Status,
     /// Check the active profile against the installed components
     Doctor,
-    /// [unavailable] Start the tunnel (Phase 2)
+    /// Connect as the active profile says, after comparing it with Cloak
     Connect,
-    /// [unavailable] Stop the tunnel (Phase 2)
-    Disconnect,
-    /// [unavailable] Restart the tunnel (Phase 2)
+    /// Disconnect and restore the original network settings
+    Disconnect {
+        /// Restore them even if Cloak's configuration says to stay blocked
+        #[arg(long)]
+        restore: bool,
+    },
+    /// Apply a changed Cloak configuration, while traffic stays blocked
     Reconnect,
     /// Manage profiles
     #[command(subcommand)]
@@ -58,7 +62,7 @@ enum Command {
     /// Use and inspect the Umbra DNS service
     #[command(subcommand)]
     Dns(DnsCommand),
-    /// [unavailable] Manage gateways (Phase 2)
+    /// Show gateways
     #[command(subcommand)]
     Relay(RelayCommand),
     /// Validate, export and import profiles
@@ -104,17 +108,17 @@ enum DnsCommand {
     },
     /// Clear the whole DNS cache, or one name and its subdomains
     Flush { name: Option<String> },
-    /// [unavailable] Verify with packet capture that DNS stays in the tunnel (Phase 2)
+    /// Verify with packet capture that DNS and other traffic stay in the tunnel
     LeakTest,
 }
 
 #[derive(Subcommand)]
 enum RelayCommand {
-    /// [unavailable] List gateways (Phase 2)
+    /// List the gateways of all profiles
     List,
-    /// [unavailable] Show gateway status (Phase 2)
+    /// Show the state of the gateway that runs on this machine
     Status,
-    /// [unavailable] Test a gateway (Phase 2)
+    /// [unavailable] Test a gateway (Phase 3)
     Test,
 }
 
@@ -196,12 +200,8 @@ fn execute(cli: &Cli) -> Result<Report> {
     // Unavailable features fail before anything else can, so that the reason
     // shown is always the true one.
     match &cli.command {
-        Command::Connect => return Ok(Report::unavailable("connect", 2)),
-        Command::Disconnect => return Ok(Report::unavailable("disconnect", 2)),
-        Command::Reconnect => return Ok(Report::unavailable("reconnect", 2)),
-        Command::Relay(_) => return Ok(Report::unavailable("gateway management", 2)),
-        Command::Dns(DnsCommand::LeakTest) => {
-            return Ok(Report::unavailable("the DNS leak test", 2));
+        Command::Relay(RelayCommand::Test) => {
+            return Ok(Report::unavailable("the gateway test", 3));
         }
         Command::Service(_) => return Ok(Report::unavailable("service management", 3)),
         _ => {}
@@ -242,13 +242,71 @@ fn execute(cli: &Cli) -> Result<Report> {
             Report::new(true, text, json!({ "active": name }))
         }
         Command::Config(command) => run_config(&store, command),
+        Command::Dns(DnsCommand::LeakTest) => relayed(cloak(&store, &["leak-test"])?),
         Command::Dns(command) => dns(&store, command),
-        Command::Connect
-        | Command::Disconnect
-        | Command::Reconnect
-        | Command::Relay(_)
-        | Command::Service(_) => unreachable!("handled above"),
+        Command::Connect => connect(&store, "up"),
+        Command::Reconnect => connect(&store, "reconnect"),
+        // Does not read the profile, so that a damaged one cannot keep anyone
+        // from disconnecting.
+        Command::Disconnect { restore } => {
+            let args: &[&str] = if *restore {
+                &["down", "--restore"]
+            } else {
+                &["down"]
+            };
+            let reply = component::call(Component::Cloak, args)?;
+            relayed(reply.context("veil-cloak is not installed or not in PATH")?)
+        }
+        Command::Relay(RelayCommand::List) => relay_list(&store),
+        Command::Relay(RelayCommand::Status) => relayed(
+            component::call(Component::Relay, &["status"])?
+                .context("veilrelay is not installed here; on a client, use \"veilctl status\"")?,
+        ),
+        Command::Relay(RelayCommand::Test) | Command::Service(_) => {
+            unreachable!("handled above")
+        }
     }
+}
+
+/// Runs `veil-cloak up` or `reconnect`, but only when Cloak's configuration
+/// gives the protection that the profile promises.
+fn connect(store: &Store, command: &str) -> Result<Report> {
+    let profile = store.active()?;
+    match profile.veil.mode {
+        Mode::FullTunnel => {}
+        Mode::DnsOnly => anyhow::bail!("profile {} has no tunnel", profile.veil.profile),
+        _ => return Ok(Report::unavailable("this profile's mode", 4)),
+    }
+    let check = cloak(store, &["check"])?;
+    ensure!(
+        check.ok,
+        "{}",
+        check.data["error"]
+            .as_str()
+            .unwrap_or("veil-cloak check failed")
+    );
+    compare_cloak(&profile, &check.data["settings"])
+        .context("Cloak does not match the profile, so nothing was changed")?;
+    relayed(cloak(store, &[command])?)
+}
+
+fn relay_list(store: &Store) -> Result<Report> {
+    let active = store.active_name()?;
+    let mut text = String::new();
+    let mut gateways = Vec::new();
+    for name in store.names()? {
+        let Some(relay) = store.load(&name)?.relay else {
+            continue;
+        };
+        let is_active = Some(&name) == active.as_ref();
+        let mark = if is_active { "*" } else { " " };
+        text.push_str(&format!("{mark} {name}: {}\n", relay.endpoint));
+        gateways.push(json!({ "profile": name, "endpoint": relay.endpoint, "active": is_active }));
+    }
+    if gateways.is_empty() {
+        text = "no profile has a gateway".into();
+    }
+    Report::new(true, text, json!({ "gateways": gateways }))
 }
 
 fn init(store: &Store) -> Result<Report> {
@@ -303,20 +361,60 @@ fn run_config(store: &Store, command: &ConfigCommand) -> Result<Report> {
     }
 }
 
-/// Calls Umbra with the active profile's configuration path. Works without a
-/// profile, because Umbra can be used on its own.
-fn umbra(store: &Store, args: &[&str]) -> Result<Reply> {
+/// Calls a component with the configuration path from the active profile.
+/// Works without a profile, because components can be used on their own.
+fn call(
+    store: &Store,
+    component: Component,
+    path: impl Fn(Profile) -> Option<PathBuf>,
+    args: &[&str],
+) -> Result<Reply> {
     let config = match store.active_name()? {
-        Some(name) => store.load(&name)?.umbra.config,
+        Some(name) => path(store.load(&name)?),
         None => None,
     };
     let mut full = Vec::new();
     if let Some(path) = &config {
-        let path = path.to_str().context("umbra.config must be valid UTF-8")?;
-        full.extend(["--config", path]);
+        full.extend([
+            "--config",
+            path.to_str().context("a path is not valid UTF-8")?,
+        ]);
     }
     full.extend(args);
-    component::call(Component::Umbra, &full)?.context("veil-umbra is not installed or not in PATH")
+    component::call(component, &full)?
+        .with_context(|| format!("{} is not installed or not in PATH", component.program()))
+}
+
+fn umbra(store: &Store, args: &[&str]) -> Result<Reply> {
+    call(
+        store,
+        Component::Umbra,
+        |profile| profile.umbra.config,
+        args,
+    )
+}
+
+fn cloak(store: &Store, args: &[&str]) -> Result<Reply> {
+    call(
+        store,
+        Component::Cloak,
+        |profile| profile.cloak.config,
+        args,
+    )
+}
+
+/// Reports a component's reply as the result of this command.
+fn relayed(reply: Reply) -> Result<Report> {
+    let text = if reply.data.get("error").is_some() {
+        String::new()
+    } else {
+        describe(&reply.data, 0)
+    };
+    let mut report = Report::new(reply.ok, text, reply.data)?;
+    if report.data["unavailable"] == true {
+        report.exit = EXIT_UNAVAILABLE;
+    }
+    Ok(report)
 }
 
 fn dns(store: &Store, command: &DnsCommand) -> Result<Report> {
@@ -340,13 +438,7 @@ fn dns(store: &Store, command: &DnsCommand) -> Result<Report> {
         DnsCommand::Flush { name: None } => vec!["cache", "flush", "--all"],
         DnsCommand::LeakTest => unreachable!("handled in execute"),
     };
-    let reply = umbra(store, &args)?;
-    let text = if reply.data.get("error").is_some() {
-        String::new()
-    } else {
-        describe(&reply.data, 0)
-    };
-    Report::new(reply.ok, text, reply.data)
+    relayed(umbra(store, &args)?)
 }
 
 /// Indented `key: value` lines for data defined by another component.
@@ -439,15 +531,34 @@ fn status(store: &Store) -> Result<Report> {
     let profile = name.as_ref().map(|name| store.load(name)).transpose()?;
     let mode = profile.as_ref().map(|profile| json!(profile.veil.mode));
     let (components, versions) = describe_versions();
+    // A tunnel can be up without a profile, and the user has to know that.
+    let tunnel = match component::call(Component::Cloak, &["status"]) {
+        Ok(None) => json!({ "state": "not-installed" }),
+        Ok(Some(reply)) => match reply.data["state"].as_str() {
+            Some(state) => json!({
+                "state": state,
+                "endpoint": reply.data["endpoint"],
+                "seconds_since_handshake": reply.data["seconds_since_handshake"],
+            }),
+            None => json!({ "state": "unknown", "error": reply.data["error"] }),
+        },
+        Err(error) => json!({ "state": "unknown", "error": format!("{error:#}") }),
+    };
+    let mut shown = tunnel["state"].as_str().unwrap_or_default().to_owned();
+    for key in ["error", "endpoint"] {
+        if let Some(detail) = tunnel[key].as_str() {
+            shown.push_str(&format!(" ({detail})"));
+        }
+    }
     let text = format!(
-        "profile: {}\nmode: {}\ntunnel: not available in this version\ncomponents:\n{components}",
+        "profile: {}\nmode: {}\ntunnel: {shown}\ncomponents:\n{components}",
         name.as_deref().unwrap_or("none; run: veilctl init"),
         mode.as_ref().and_then(Value::as_str).unwrap_or("none"),
     );
     let data = json!({
         "profile": name,
         "mode": mode,
-        "tunnel": "unavailable",
+        "tunnel": tunnel,
         "components": versions,
     });
     Report::new(true, text, data)
@@ -481,24 +592,17 @@ fn doctor(store: &Store) -> Result<Report> {
     )];
     if let Ok(profile) = &profile {
         findings.push(Finding::from_result("mode", check_mode(profile.veil.mode)));
-        match umbra(store, &["status"]) {
-            Ok(reply) => {
-                let running = reply.ok;
-                findings.push(Finding {
-                    check: "umbra service",
-                    ok: running,
-                    detail: ["problem", "error", "state"]
-                        .iter()
-                        .find_map(|key| reply.data[*key].as_str())
-                        .unwrap_or("unknown")
-                        .to_owned(),
-                });
-                findings.push(Finding::from_result(
-                    "umbra settings",
-                    compare_umbra(profile, &reply.data["settings"]),
-                ));
-            }
-            Err(error) => findings.push(Finding::from_result("umbra service", Err(error))),
+        if profile.veil.mode.uses_tunnel() {
+            findings.extend(cloak_findings(store, profile));
+        }
+        if profile.dns.mode == DnsMode::Tunnel {
+            findings.push(Finding {
+                check: "umbra",
+                ok: true,
+                detail: "runs at the gateway; its settings cannot be checked from here".into(),
+            });
+        } else {
+            findings.extend(umbra_findings(store, profile));
         }
     }
     let mut text = String::new();
@@ -510,20 +614,92 @@ fn doctor(store: &Store) -> Result<Report> {
     Report::new(ok, text, json!({ "checks": findings }))
 }
 
+fn umbra_findings(store: &Store, profile: &Profile) -> Vec<Finding> {
+    let reply = match umbra(store, &["status"]) {
+        Ok(reply) => reply,
+        Err(error) => return vec![Finding::from_result("umbra service", Err(error))],
+    };
+    vec![
+        Finding {
+            check: "umbra service",
+            ok: reply.ok,
+            detail: state_of(&reply),
+        },
+        Finding::from_result(
+            "umbra settings",
+            compare_umbra(profile, &reply.data["settings"]),
+        ),
+    ]
+}
+
+fn cloak_findings(store: &Store, profile: &Profile) -> Vec<Finding> {
+    let reply = match cloak(store, &["status"]) {
+        Ok(reply) => reply,
+        Err(error) => return vec![Finding::from_result("tunnel", Err(error))],
+    };
+    vec![
+        Finding {
+            check: "tunnel",
+            ok: reply.ok && reply.data["state"] == "connected",
+            detail: state_of(&reply),
+        },
+        Finding::from_result(
+            "cloak settings",
+            compare_cloak(profile, &reply.data["settings"]),
+        ),
+    ]
+}
+
+/// The most useful description of a component's state.
+fn state_of(reply: &Reply) -> String {
+    ["problem", "error", "state"]
+        .iter()
+        .find_map(|key| reply.data[*key].as_str())
+        .unwrap_or("unknown")
+        .to_owned()
+}
+
 fn check_mode(mode: Mode) -> Result<String> {
-    ensure!(
-        mode == Mode::DnsOnly,
-        "only dns-only works in this version; this profile's other protection is not active"
-    );
-    Ok("dns-only; application traffic is not tunneled".into())
+    match mode {
+        Mode::DnsOnly => Ok("dns-only; application traffic is not tunneled".into()),
+        Mode::FullTunnel => Ok("full-tunnel".into()),
+        _ => anyhow::bail!("this mode does not work yet, so its protection is not active"),
+    }
+}
+
+/// Compares what the profile expects with what Cloak reports.
+fn compare_cloak(profile: &Profile, actual: &Value) -> Result<String> {
+    ensure!(actual.is_object(), "Cloak did not report its settings");
+    let mut expected = serde_json::to_value(&profile.cloak)?;
+    expected["endpoint"] = json!(profile.relay.as_ref().map(|relay| &relay.endpoint));
+    expected["intercept_standard_dns"] = json!(profile.dns.intercept_standard_dns);
+    compare(
+        &expected,
+        actual,
+        &[
+            "endpoint",
+            "kill_switch",
+            "ipv4",
+            "ipv6",
+            "restore_network_on_disconnect",
+            "intercept_standard_dns",
+        ],
+    )
 }
 
 /// Compares what the profile expects with what Umbra reports.
 fn compare_umbra(profile: &Profile, actual: &Value) -> Result<String> {
     ensure!(actual.is_object(), "Umbra did not report its settings");
-    let expected = serde_json::to_value(&profile.umbra)?;
+    compare(
+        &serde_json::to_value(&profile.umbra)?,
+        actual,
+        &["mode", "dnssec", "cache", "query_logging", "filtering"],
+    )
+}
+
+fn compare(expected: &Value, actual: &Value, keys: &[&str]) -> Result<String> {
     let mut differences = Vec::new();
-    for key in ["mode", "dnssec", "cache", "query_logging", "filtering"] {
+    for key in keys {
         if expected[key] != actual[key] {
             differences.push(format!(
                 "{key} is {} but the profile expects {}",
@@ -557,5 +733,20 @@ mod tests {
         let error = compare_umbra(&profile, &actual).unwrap_err().to_string();
         assert_eq!(error, "query_logging is true but the profile expects false");
         assert!(compare_umbra(&profile, &Value::Null).is_err());
+    }
+
+    #[test]
+    fn reports_cloak_settings_that_differ() {
+        let profile = Profile::parse(include_str!("../examples/full-tunnel.toml")).unwrap();
+        let mut actual = json!({
+            "endpoint": "203.0.113.10:51820", "kill_switch": true, "ipv4": true, "ipv6": true,
+            "restore_network_on_disconnect": true, "intercept_standard_dns": true,
+        });
+        compare_cloak(&profile, &actual).unwrap();
+        actual["kill_switch"] = json!(false);
+        let error = compare_cloak(&profile, &actual).unwrap_err().to_string();
+        assert_eq!(error, "kill_switch is false but the profile expects true");
+        // A setting that Cloak does not report is not assumed to be right.
+        assert!(compare_cloak(&profile, &json!({})).is_err());
     }
 }

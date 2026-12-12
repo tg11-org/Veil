@@ -69,6 +69,13 @@
     "Cloak": {
       "type": "object",
       "properties": {
+        "config": {
+          "description": "Path of `cloak.toml`. Uses the Cloak default when unset.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "enabled": {
           "type": "boolean",
           "default": false
