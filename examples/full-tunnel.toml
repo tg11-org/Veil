@@ -1,0 +1,38 @@
+# Target configuration for the full-tunnel mode.
+# `veilctl` validates this file, but cannot connect with it before Phase 2.
+
+schema_version = 1
+
+[veil]
+profile = "full-tunnel"
+mode = "full-tunnel"
+telemetry = false
+
+[cloak]
+enabled = true
+kill_switch = true
+ipv4 = true
+ipv6 = true
+split_tunnel = false
+restore_network_on_disconnect = true
+
+[relay]
+endpoint = "203.0.113.10:51820"
+transport = "wireguard"
+
+[dns]
+provider = "umbra"
+mode = "tunnel"
+fallback_to_system = false
+intercept_standard_dns = true
+
+# What this profile expects of Umbra. umbra.toml configures Umbra itself.
+[umbra]
+mode = "recursive"
+dnssec = true
+cache = true
+query_logging = false
+filtering = false
+
+[mist]
+enabled = false

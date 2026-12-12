@@ -1,0 +1,16 @@
+# DNS privacy without a tunnel. This is the mode that works today, and the
+# same profile that `veilctl init` creates.
+
+schema_version = 1
+
+[veil]
+profile = "dns-only"
+mode = "dns-only"
+
+[umbra]
+# config = "/etc/veil-umbra/umbra.toml"
+mode = "recursive"
+dnssec = true
+cache = true
+query_logging = false
+filtering = false
