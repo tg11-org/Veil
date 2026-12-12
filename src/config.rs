@@ -70,6 +70,9 @@ impl Mode {
 #[serde(deny_unknown_fields, default)]
 pub struct Cloak {
     pub enabled: bool,
+    /// Path of `cloak.toml`. Uses the Cloak default when unset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub config: Option<PathBuf>,
     /// Block traffic outside the tunnel whenever the tunnel is not up.
     pub kill_switch: bool,
     /// Route IPv4 through the tunnel. When false, IPv4 is blocked, not leaked.
@@ -84,6 +87,7 @@ impl Default for Cloak {
     fn default() -> Self {
         Self {
             enabled: false,
+            config: None,
             kill_switch: true,
             ipv4: true,
             ipv6: true,
@@ -202,7 +206,7 @@ pub fn check_name(name: &str) -> Result<()> {
 }
 
 impl Profile {
-    /// A DNS-only profile, the mode that works today.
+    /// A DNS-only profile, which needs no gateway.
     pub fn dns_only(name: &str) -> Self {
         Self {
             schema_version: SCHEMA_VERSION,

@@ -2,11 +2,11 @@
 
 Veil moves trust, and reduces who can see what. It does not make anyone anonymous or invisible.
 
-This document covers the whole design. Today only DNS protection through Umbra exists. The tunnel rows describe Phase 2 goals, not present behavior.
+DNS protection and full tunnels exist today, on Linux. Automated tests check the claims below that are marked "Works", but nobody has reviewed the code independently.
 
 ## What each party can see
 
-| Party | DNS only, recursive | DNS only, encrypted upstream | Full tunnel (Phase 2) |
+| Party | DNS only, recursive | DNS only, encrypted upstream | Full tunnel |
 | --- | --- | --- | --- |
 | Local network and ISP | Destinations and all DNS queries. Umbra's queries are plaintext | Destinations, and that DNS over TLS is used | That a tunnel exists, its endpoint, timing and volume |
 | Relay operator | Not involved | Not involved | Client address, all destinations, timing, and any unencrypted content |
@@ -25,13 +25,15 @@ Two results matter most:
 | Threat | Protection | State |
 | --- | --- | --- |
 | ISP or network changes DNS answers | DNSSEC validation, for signed zones | Works |
-| ISP reads DNS queries | Encrypted upstreams, or the tunnel | Encrypted upstreams work |
+| ISP reads DNS queries | Encrypted upstreams, or the tunnel | Works |
 | Fallback to the ISP resolver | There is none. Failures return SERVFAIL | Works |
 | A false encrypted DNS server | Certificate and name verification, always on | Works |
-| Traffic leaks while the tunnel connects, fails or stops | Kill switch that is active before the tunnel and stays after a crash | Phase 2 |
-| IPv6 leaks | IPv6 is tunneled or blocked | Phase 2 |
-| Unknown clients use the gateway or resolver | WireGuard peer keys; Umbra access lists, with loopback as the default | Umbra works |
+| Traffic leaks while the tunnel connects, fails or stops | Kill switch that is active before the tunnel and stays after a crash | Works |
+| IPv6 leaks | IPv6 is tunneled or blocked | Works |
+| Unknown clients use the gateway or resolver | WireGuard peer keys; Umbra access lists, with loopback as the default | Works |
 | Queries recorded on disk | Query logging is off by default | Works |
+
+The kill switch depends on firewall rules in the kernel. A program with root rights can remove them, and some systems do that when `nftables.service` restarts. `veilctl status` then shows the tunnel as `damaged`. [Cloak](https://github.com/tg11-org/Veil-Cloak/blob/main/docs/design.md) lists its other limits.
 
 ## What Veil does not protect against
 

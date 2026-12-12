@@ -1,5 +1,5 @@
-# Target configuration for the full-tunnel mode.
-# `veilctl` validates this file, but cannot connect with it before Phase 2.
+# All traffic and DNS go through a gateway.
+# `veilctl connect` refuses to connect unless cloak.toml gives this protection.
 
 schema_version = 1
 
@@ -17,6 +17,7 @@ split_tunnel = false
 restore_network_on_disconnect = true
 
 [relay]
+# Example address. It must be the same as peer.endpoint in cloak.toml.
 endpoint = "203.0.113.10:51820"
 transport = "wireguard"
 

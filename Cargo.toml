@@ -1,6 +1,6 @@
 [package]
 name = "veilctl"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "veilctl: the management command for the Veil network privacy suite"
 repository = "https://github.com/tg11-org/Veil"

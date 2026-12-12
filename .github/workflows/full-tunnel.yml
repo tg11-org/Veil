@@ -1,0 +1,46 @@
+name: Full tunnel
+
+# Tests the latest version of every component together. It is not part of CI,
+# because a change in another repository could otherwise block a pull request.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  full-tunnel:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: Veil
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: tg11-org/Veil-Cloak
+          path: Veil-Cloak
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: tg11-org/Veil-Relay
+          path: Veil-Relay
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: tg11-org/Veil-Umbra
+          path: Veil-Umbra
+          persist-credentials: false
+      # Containers cannot load kernel modules themselves.
+      - run: sudo modprobe wireguard
+      - run: Veil/integration-tests/umbra.sh "$PWD/Veil-Umbra"
+      - run: Veil/integration-tests/full-tunnel.sh "$PWD"

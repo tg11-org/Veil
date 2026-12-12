@@ -1,0 +1,14 @@
+[Unit]
+Description=Test network
+# Where a network manager would run.
+After=network-pre.target systemd-resolved.service
+Before=network.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+PassEnvironment=VIA4 VIA6
+ExecStart=/bin/bash /lab-network.sh
+
+[Install]
+WantedBy=multi-user.target

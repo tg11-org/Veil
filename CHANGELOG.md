@@ -2,6 +2,20 @@
 
 This project follows [Semantic Versioning](https://semver.org).
 
+## 0.2.0 (unreleased)
+
+### Added
+
+- `connect`, `disconnect`, `reconnect` and `dns leak-test`, through Cloak. `connect` refuses to connect when Cloak's configuration differs from the profile.
+- `relay list` and `relay status`.
+- `doctor` and `status` report the tunnel.
+- Profile setting `cloak.config`, the path of `cloak.toml`.
+- Test of the whole suite with systemd, reboots, ufw and packet capture: `integration-tests/full-tunnel.sh`.
+
+### Changed
+
+- `tunnel` in the output of `status --json` is an object with a `state`.
+
 ## 0.1.0 (unreleased)
 
 ### Added

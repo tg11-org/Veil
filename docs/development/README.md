@@ -14,7 +14,12 @@ cargo test --locked
 
 CI runs the same commands on x86-64 and ARM64 Linux. `veilctl` is also tested on Windows. Umbra, Cloak and Relay target Linux.
 
-Umbra has an offline integration suite, which needs Docker: `scripts/integration-test.sh` in Veil-Umbra. To test `veilctl` with a real Umbra, check out both repositories and run `integration-tests/umbra.sh` in this one.
+Umbra, Cloak and Relay each have an offline integration suite, `scripts/integration-test.sh`. This repository tests them together, with checkouts of the others next to it:
+
+- `integration-tests/umbra.sh` runs `veilctl` with a real Umbra.
+- `integration-tests/full-tunnel.sh` installs everything on machines that run systemd, connects, restarts both ends, and checks for leaks.
+
+All of them need Docker, and those with a tunnel also need a kernel with WireGuard. WSL 2 works.
 
 After a change to a configuration structure, regenerate its schema with `UPDATE_SCHEMA=1 cargo test`.
 
