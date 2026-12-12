@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Veil component reply, contract version 1",
+  "type": "object",
+  "required": [
+    "contract_version",
+    "component",
+    "ok",
+    "data"
+  ],
+  "properties": {
+    "contract_version": {
+      "const": 1
+    },
+    "component": {
+      "enum": [
+        "veil",
+        "cloak",
+        "relay",
+        "umbra",
+        "mist"
+      ]
+    },
+    "ok": {
+      "type": "boolean",
+      "description": "True exactly when the exit status is 0."
+    },
+    "data": {
+      "type": "object",
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "unavailable": {
+          "type": "boolean",
+          "description": "The feature does not exist yet."
+        }
+      }
+    }
+  }
+}

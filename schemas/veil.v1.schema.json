@@ -1,0 +1,273 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Veil profile (veil.toml), schema version 1",
+  "type": "object",
+  "properties": {
+    "cloak": {
+      "$ref": "#/$defs/Cloak",
+      "default": {
+        "enabled": false,
+        "ipv4": true,
+        "ipv6": true,
+        "kill_switch": true,
+        "restore_network_on_disconnect": true,
+        "split_tunnel": false
+      }
+    },
+    "dns": {
+      "$ref": "#/$defs/Dns",
+      "default": {
+        "fallback_to_system": false,
+        "intercept_standard_dns": false,
+        "mode": "local",
+        "provider": "umbra"
+      }
+    },
+    "mist": {
+      "$ref": "#/$defs/Mist",
+      "default": {
+        "enabled": false
+      }
+    },
+    "relay": {
+      "description": "The gateway to connect to. Required by the tunnel modes.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Relay"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "schema_version": {
+      "description": "Must be 1.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "umbra": {
+      "$ref": "#/$defs/Umbra",
+      "default": {
+        "cache": true,
+        "dnssec": true,
+        "filtering": false,
+        "mode": "recursive",
+        "query_logging": false
+      }
+    },
+    "veil": {
+      "$ref": "#/$defs/Veil"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "veil"
+  ],
+  "$defs": {
+    "Cloak": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": false
+        },
+        "ipv4": {
+          "description": "Route IPv4 through the tunnel. When false, IPv4 is blocked, not leaked.",
+          "type": "boolean",
+          "default": true
+        },
+        "ipv6": {
+          "description": "Route IPv6 through the tunnel. When false, IPv6 is blocked, not leaked.",
+          "type": "boolean",
+          "default": true
+        },
+        "kill_switch": {
+          "description": "Block traffic outside the tunnel whenever the tunnel is not up.",
+          "type": "boolean",
+          "default": true
+        },
+        "restore_network_on_disconnect": {
+          "type": "boolean",
+          "default": true
+        },
+        "split_tunnel": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "Dns": {
+      "type": "object",
+      "properties": {
+        "fallback_to_system": {
+          "description": "Veil never falls back to the system or ISP resolver, so only `false`\nis accepted.",
+          "type": "boolean",
+          "default": false
+        },
+        "intercept_standard_dns": {
+          "description": "Redirect or block conventional DNS (port 53) that bypasses Umbra.",
+          "type": "boolean",
+          "default": false
+        },
+        "mode": {
+          "$ref": "#/$defs/DnsMode",
+          "default": "local"
+        },
+        "provider": {
+          "$ref": "#/$defs/DnsProvider",
+          "default": "umbra"
+        }
+      },
+      "additionalProperties": false
+    },
+    "DnsMode": {
+      "oneOf": [
+        {
+          "description": "Umbra runs on this device or on the local network.",
+          "type": "string",
+          "const": "local"
+        },
+        {
+          "description": "DNS reaches Umbra through the tunnel.",
+          "type": "string",
+          "const": "tunnel"
+        }
+      ]
+    },
+    "DnsProvider": {
+      "type": "string",
+      "enum": [
+        "umbra"
+      ]
+    },
+    "Mist": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "description": "Mist is not implemented, so only `false` is accepted.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "Mode": {
+      "oneOf": [
+        {
+          "description": "All traffic and DNS go through Cloak and Relay.",
+          "type": "string",
+          "const": "full-tunnel"
+        },
+        {
+          "description": "Only DNS is protected, by Umbra.",
+          "type": "string",
+          "const": "dns-only"
+        },
+        {
+          "description": "Applications opt in through an authenticated local proxy.",
+          "type": "string",
+          "const": "proxy-only"
+        },
+        {
+          "description": "Selected networks or applications go through the tunnel.",
+          "type": "string",
+          "const": "split-tunnel"
+        },
+        {
+          "description": "Only private networks and internal DNS zones are reached.",
+          "type": "string",
+          "const": "private-network"
+        }
+      ]
+    },
+    "Relay": {
+      "type": "object",
+      "properties": {
+        "endpoint": {
+          "description": "Gateway address, as `host:port` or `[ipv6]:port`.",
+          "type": "string"
+        },
+        "transport": {
+          "$ref": "#/$defs/Transport",
+          "default": "wireguard"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "endpoint"
+      ]
+    },
+    "Transport": {
+      "type": "string",
+      "enum": [
+        "wireguard"
+      ]
+    },
+    "Umbra": {
+      "description": "What this profile expects of Umbra. `umbra.toml` is the only place that\nconfigures Umbra; `veilctl doctor` reports any difference.",
+      "type": "object",
+      "properties": {
+        "cache": {
+          "type": "boolean",
+          "default": true
+        },
+        "config": {
+          "description": "Path of `umbra.toml`. Uses the Umbra default when unset.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dnssec": {
+          "type": "boolean",
+          "default": true
+        },
+        "filtering": {
+          "type": "boolean",
+          "default": false
+        },
+        "mode": {
+          "$ref": "#/$defs/UmbraMode",
+          "default": "recursive"
+        },
+        "query_logging": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "UmbraMode": {
+      "type": "string",
+      "enum": [
+        "recursive",
+        "encrypted-upstream"
+      ]
+    },
+    "Veil": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "$ref": "#/$defs/Mode"
+        },
+        "profile": {
+          "description": "Profile name. Must match the file name without `.toml`.",
+          "type": "string"
+        },
+        "telemetry": {
+          "description": "Veil has no telemetry, so only `false` is accepted.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "profile",
+        "mode"
+      ]
+    }
+  }
+}
