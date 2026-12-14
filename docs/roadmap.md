@@ -36,6 +36,7 @@ Exit criteria, all in isolated network namespaces with packet capture on the ext
 
 ## Phase 3: Management
 
+- [ ] Device groups: clients in the same group, such as one person's phone and computer, can reach each other through the gateway, while clients in other groups stay isolated as they are today. Groups are set per client in `relay.toml` and on the website's admin page. Later: reach a group's devices by name through Umbra, and direct paths between devices when both can be reached. The aim is a private network of your own devices on infrastructure you run, instead of a hosted service such as Tailscale.
 - [ ] Deployment automation
 - [ ] `veilctl service`, `relay test`, health monitoring, and packages for all components
 - [ ] Benchmarks of CPU, memory and throughput
@@ -45,7 +46,6 @@ Exit criteria, all in isolated network namespaces with packet capture on the ext
 - [ ] Windows client, then other systems
 - [ ] Authenticated HTTP CONNECT and SOCKS5 proxies
 - [ ] Split tunneling
-- [ ] Device groups: clients in the same group, such as one person's phone and computer, can reach each other through the gateway, while clients in other groups stay isolated as they are today. Groups are set per client in `relay.toml` and on the website's admin page. Later: reach a group's devices by name through Umbra, and direct paths between devices when both can be reached. The aim is a private network of your own devices on infrastructure you run, instead of a hosted service such as Tailscale.
 - [ ] Optional graphical interface and optional TG11Accounts integration
 
 ## Phase 5: Research
