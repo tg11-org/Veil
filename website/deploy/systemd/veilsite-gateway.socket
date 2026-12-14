@@ -1,0 +1,13 @@
+[Unit]
+Description=Veil website gateway helper (socket)
+
+[Socket]
+ListenStream=/run/veilsite-gateway.sock
+Accept=yes
+SocketUser=root
+SocketGroup=veilsite
+SocketMode=0660
+MaxConnections=4
+
+[Install]
+WantedBy=sockets.target

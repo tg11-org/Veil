@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block title %}Admin · Veil{% endblock %}
+{% block content %}
+<section class="row spread">
+  <h1>Admin</h1>
+  <form method="post" action="/admin/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><span class="muted">Signed in as {{ admin.name }}</span> <button class="link" type="submit">Sign out</button></form>
+</section>
+
+<section>
+  <h2>Gateway</h2>
+  {% if gateway_error %}
+    <div class="errors" role="alert"><p>{{ gateway_error }}</p></div>
+  {% else %}
+    <dl class="facts">
+      <div><dt>State</dt><dd><span class="badge {{ 'ok' if gateway.state == 'running' else 'no' }}">{{ gateway.state }}</span></dd></div>
+      <div><dt>Endpoint</dt><dd class="mono">{{ settings.public_endpoint }}</dd></div>
+      <div><dt>Interface</dt><dd class="mono">{{ gateway.interface }}</dd></div>
+      <div><dt>Relay version</dt><dd>{{ gateway.version }}</dd></div>
+      <div><dt>Clients</dt><dd>{{ gateway.peers | length }} ({{ gateway.peers | selectattr("connected") | list | length }} connected)</dd></div>
+    </dl>
+    <table>
+      <thead><tr><th>Client</th><th>Last seen</th><th>Received</th><th>Sent</th><th>Request</th></tr></thead>
+      <tbody>
+      {% for p in gateway.peers %}
+        <tr>
+          <td><span class="dot {{ 'on' if p.connected else '' }}"></span> <span class="mono">{{ p.name }}</span></td>
+          <td>{{ p.seconds_since_handshake | ago }}</td>
+          <td>{{ p.received_bytes | size }}</td>
+          <td>{{ p.sent_bytes | size }}</td>
+          <td>{% set j = by_peer.get(p.name) %}{% if j %}{{ j.name }} · {{ j.address }}{% else %}<span class="muted">added by hand</span>{% endif %}</td>
+        </tr>
+      {% else %}
+        <tr><td colspan="5" class="muted">No clients.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  {% endif %}
+</section>
+
+<section>
+  <h2>Add a device</h2>
+  <p class="muted small">For someone you add yourself. In their WireGuard app they create a tunnel from scratch and send you its public key. After adding, you get a link with their settings to send them.</p>
+  <form class="card" method="post" action="/admin/devices">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Name <input name="name" maxlength="80" required placeholder="e.g. Sam's phone"></label>
+    <label>Device
+      <select name="device" required>{% for d in devices %}<option>{{ d }}</option>{% endfor %}</select>
+    </label>
+    <label>WireGuard public key <input name="public_key" maxlength="44" required spellcheck="false" autocomplete="off" class="mono" placeholder="44 characters ending in ="></label>
+    <button class="button" type="submit">Add to gateway</button>
+  </form>
+</section>
+
+<section>
+  <h2>Join requests and devices</h2>
+  {% for j in joins %}
+    <article class="card request {{ j.state }}">
+      <div class="row spread">
+        <h3>{{ j.name }} <span class="badge {{ {'pending':'pending','approved':'ok'}.get(j.state, 'no') }}">{{ j.state }}</span></h3>
+        <span class="muted small">#{{ j.id }} · {{ j.created_at[:16].replace('T', ' ') }} UTC</span>
+      </div>
+      <p class="small">{% if j.email %}<a href="mailto:{{ j.email }}">{{ j.email }}</a> · {% endif %}{{ j.device }} · {% if j.ip == "admin" %}added on this page{% else %}from {{ j.ip }}{% endif %}</p>
+      <blockquote>{{ j.reason }}</blockquote>
+      <p class="small">Public key: {% if j.public_key %}<span class="mono">{{ j.public_key }}</span>{% else %}<span class="muted">not given yet</span>{% endif %}</p>
+      {% if j.state == "pending" %}
+        <div class="row">
+          <form method="post" action="/admin/requests/{{ j.id }}/approve"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button" type="submit"{% if not j.public_key %} disabled title="Needs a public key"{% endif %}>Approve and add</button></form>
+          <form method="post" action="/admin/requests/{{ j.id }}/deny"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button ghost" type="submit">Deny</button></form>
+        </div>
+      {% elif j.state == "approved" %}
+        <p class="small">Client <span class="mono">{{ j.peer_name }}</span> at {{ j.address }}, approved by {{ j.decided_by }} on {{ j.decided_at[:10] }}.</p>
+        <form method="post" action="/admin/requests/{{ j.id }}/link"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="link" type="submit">Make a new settings link</button></form>
+        <form class="row" method="post" action="/admin/requests/{{ j.id }}/revoke"><input type="hidden" name="csrf" value="{{ csrf }}"><label class="inline"><input type="checkbox" name="confirm" value="yes" required> Confirm</label> <button class="button danger" type="submit">Remove access</button></form>
+      {% else %}
+        <p class="small muted">{{ j.state | capitalize }} by {{ j.decided_by }} on {{ (j.decided_at or '')[:10] }}.</p>
+      {% endif %}
+    </article>
+  {% else %}
+    <p class="muted">No requests yet.</p>
+  {% endfor %}
+</section>
+{% endblock %}

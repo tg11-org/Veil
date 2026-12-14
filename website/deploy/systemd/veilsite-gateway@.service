@@ -1,0 +1,12 @@
+[Unit]
+Description=Veil website gateway helper (one command)
+
+[Service]
+# Runs as root because veilrelay changes the gateway. The helper accepts only
+# status, and adding or removing clients named web-*.
+ExecStart=/usr/local/lib/veilsite/veilsite-gateway
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+TimeoutSec=90
+Environment=NEEDRESTART_SUSPEND=1

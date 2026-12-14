@@ -1,0 +1,83 @@
+#!/usr/bin/python3 -I
+"""Runs veilrelay for the Veil website. Started by systemd for each connection.
+
+Reads one JSON command on stdin and writes one JSON answer on stdout:
+
+  {"action": "status"}
+  {"action": "add", "name": "web-12-dana", "public_key": "...="}
+  {"action": "remove", "name": "web-12-dana"}
+
+It only adds and removes clients whose name starts with "web-", so the
+website can never change clients that were added by hand. Everything else
+is refused. Only the standard library is used.
+"""
+
+import json
+import re
+import subprocess
+import sys
+
+VEILRELAY = "/usr/bin/veilrelay"
+NAME = re.compile(r"^web-[0-9]{1,9}(-[a-z0-9]+)*$")
+PUBLIC_KEY = re.compile(r"^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$")
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"}
+
+
+def answer(ok, data=None, error=None):
+    sys.stdout.write(json.dumps({"ok": ok, "data": data, "error": error}) + "\n")
+    sys.stdout.flush()
+    return 0 if ok else 1
+
+
+def command(request):
+    action = request.get("action")
+    if action == "status":
+        return ["status"]
+    name = request.get("name")
+    if not isinstance(name, str) or len(name) > 32 or not NAME.match(name):
+        raise ValueError("the client name is not allowed")
+    if action == "add":
+        key = request.get("public_key")
+        if not isinstance(key, str) or not PUBLIC_KEY.match(key):
+            raise ValueError("the public key is not valid")
+        return ["peer", "add", name, "--public-key", key]
+    if action == "remove":
+        return ["peer", "remove", name]
+    raise ValueError("unknown action")
+
+
+def main():
+    line = sys.stdin.buffer.readline(4097)
+    try:
+        if len(line) > 4096:
+            raise ValueError("the command is too long")
+        request = json.loads(line)
+        if not isinstance(request, dict):
+            raise ValueError("the command is not an object")
+        args = command(request)
+    except ValueError as error:
+        return answer(False, error=str(error))
+
+    try:
+        result = subprocess.run(
+            [VEILRELAY, "--json", *args],
+            capture_output=True, text=True, timeout=60, env=ENV, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return answer(False, error=f"veilrelay did not run: {error}")
+    try:
+        report = json.loads(result.stdout)
+    except ValueError:
+        detail = (result.stderr or result.stdout).strip().splitlines()
+        return answer(False, error=detail[-1] if detail else f"veilrelay exited with {result.returncode}")
+    data = report.get("data") or {}
+    if not report.get("ok", result.returncode == 0):
+        if args == ["status"] and isinstance(data, dict) and "state" in data:
+            return answer(True, data=data)  # a damaged gateway is still a status
+        error = data.get("error") if isinstance(data, dict) else None
+        return answer(False, error=error or f"veilrelay exited with {result.returncode}")
+    return answer(True, data=data)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

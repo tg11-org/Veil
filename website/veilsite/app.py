@@ -1,0 +1,356 @@
+"""The veil.tg11.org website: public information, join requests and an admin page."""
+
+from __future__ import annotations
+
+import re
+import secrets
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Optional
+
+from fastapi import FastAPI, Form, Request
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
+from starlette.middleware.sessions import SessionMiddleware
+
+from . import db as dbmod
+from .gateway import Gateway, GatewayError, peer_name, valid_public_key
+from .oidc import Client as OidcClient
+from .oidc import SignInError
+from .settings import Settings
+
+HERE = Path(__file__).parent
+DEVICES = ["iPhone or iPad", "Android", "macOS", "Windows", "Linux", "Other"]
+EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]+\.[^@\s]{2,}$")
+
+SECURITY_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self' "
+        "https://accounts.tg11.org; frame-ancestors 'none'; base-uri 'none'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    # Status links carry a secret, so never send them on as a referrer.
+    "Referrer-Policy": "no-referrer",
+}
+
+
+def human_size(value: Any) -> str:
+    size = float(value or 0)
+    for unit in ("B", "KB", "MB", "GB"):
+        if size < 1000:
+            return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
+        size /= 1000
+    return f"{size:.1f} TB"
+
+
+def human_ago(seconds: Any) -> str:
+    if seconds is None:
+        return "never"
+    seconds = int(seconds)
+    for unit, length in (("day", 86400), ("hour", 3600), ("minute", 60)):
+        if seconds >= length:
+            count = seconds // length
+            return f"{count} {unit}{'s' if count != 1 else ''} ago"
+    return "just now"
+
+
+def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
+               oidc: Optional[OidcClient] = None) -> FastAPI:
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_middleware(
+        SessionMiddleware,
+        secret_key=settings.secret_key,
+        session_cookie="veil_session",
+        max_age=12 * 3600,
+        same_site="lax",
+        https_only=settings.base_url.startswith("https://"),
+    )
+    app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+    templates = Jinja2Templates(directory=HERE / "templates")
+    templates.env.filters["size"] = human_size
+    templates.env.filters["ago"] = human_ago
+    database = dbmod.Database(settings.database)
+    gateway = gateway or Gateway(settings.gateway_socket)
+    oidc = oidc or OidcClient(settings)
+    form_signer = URLSafeTimedSerializer(settings.secret_key, salt="join-form")
+
+    @app.middleware("http")
+    async def headers(request: Request, call_next):
+        response = await call_next(request)
+        for name, value in SECURITY_HEADERS.items():
+            response.headers.setdefault(name, value)
+        if request.url.path.startswith(("/admin", "/status")):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+    def page(request: Request, name: str, status_code: int = 200, **context: Any) -> Response:
+        context.setdefault("admin", request.session.get("admin"))
+        context["flash"] = request.session.pop("flash", None)
+        context["settings"] = settings
+        return templates.TemplateResponse(request, name, context, status_code=status_code)
+
+    def client_ip(request: Request) -> str:
+        # The server only accepts web traffic from Cloudflare, which sets this.
+        return request.headers.get("cf-connecting-ip") or (
+            request.client.host if request.client else "unknown"
+        )
+
+    # ---------------------------------------------------------------- public
+
+    @app.get("/", response_class=HTMLResponse)
+    def home(request: Request):
+        return page(request, "index.html", devices=DEVICES, form={},
+                    stamp=form_signer.dumps("join"), errors=[])
+
+    @app.post("/request", response_class=HTMLResponse)
+    def submit(
+        request: Request,
+        name: str = Form(""),
+        email: str = Form(""),
+        device: str = Form(""),
+        reason: str = Form(""),
+        public_key: str = Form(""),
+        stamp: str = Form(""),
+        website: str = Form(""),
+    ):
+        form = {"name": name.strip(), "email": email.strip(), "device": device,
+                "reason": reason.strip(), "public_key": public_key.strip()}
+        errors = []
+        try:
+            _, signed_at = form_signer.loads(stamp, max_age=24 * 3600, return_timestamp=True)
+            age = (datetime.now(timezone.utc) - signed_at).total_seconds()
+        except (BadSignature, SignatureExpired):
+            age = -1.0
+        if website or 0 <= age < settings.min_form_seconds:
+            # A bot filled in the hidden field or sent the form at once.
+            # Answer as if it worked, and store nothing.
+            return page(request, "message.html", title="Request received",
+                        body="Thank you. Your request was received.")
+        if age < 0:
+            errors.append("The form expired. Please send it again.")
+        if not 1 <= len(form["name"]) <= 80:
+            errors.append("Enter your name, at most 80 characters.")
+        if len(form["email"]) > 200 or not EMAIL.match(form["email"]):
+            errors.append("Enter an email address we can reach you at.")
+        if form["device"] not in DEVICES:
+            errors.append("Choose your device.")
+        if not 1 <= len(form["reason"]) <= 1000:
+            errors.append("Tell us in a few words why you want to join (at most 1000 characters).")
+        if form["public_key"] and not valid_public_key(form["public_key"]):
+            errors.append("That is not a WireGuard public key. It is 44 characters and ends in =.")
+        elif form["public_key"] and database.key_in_use(form["public_key"]):
+            errors.append("That public key is already used. Create a new tunnel in the app.")
+        if not errors:
+            ip = client_ip(request)
+            if database.recent_from_ip(ip) >= settings.requests_per_ip_per_hour:
+                errors.append("Too many requests from your network. Please try again in an hour.")
+            elif database.open_count() >= settings.max_open_requests:
+                errors.append("We cannot take new requests right now. Please try again later.")
+            elif database.pending_with_email(form["email"]):
+                errors.append("A request with this email address is already waiting. "
+                              "Use the link you saved to check on it.")
+        if errors:
+            return page(request, "index.html", status_code=400, devices=DEVICES, form=form,
+                        stamp=form_signer.dumps("join"), errors=errors)
+
+        _, token = database.create(
+            name=form["name"], email=form["email"], device=form["device"],
+            reason=form["reason"], public_key=form["public_key"] or None, ip=client_ip(request),
+        )
+        request.session["flash"] = "Your request was sent. Save this page's address to check on it."
+        return RedirectResponse(f"/status/{token}", status_code=303)
+
+    def find(token: str) -> Optional[dbmod.Request]:
+        return database.by_token(token) if re.fullmatch(r"[A-Za-z0-9_-]{20,64}", token) else None
+
+    @app.get("/status/{token}", response_class=HTMLResponse)
+    def status(request: Request, token: str):
+        join = find(token)
+        if join is None:
+            return page(request, "message.html", status_code=404, title="Not found",
+                        body="There is no request at this address.")
+        return page(request, "status.html", join=join, token=token, errors=[])
+
+    @app.post("/status/{token}/key", response_class=HTMLResponse)
+    def add_key(request: Request, token: str, public_key: str = Form("")):
+        join = find(token)
+        if join is None or join.state != "pending":
+            return RedirectResponse(f"/status/{token}", status_code=303)
+        key = public_key.strip()
+        errors = []
+        if not valid_public_key(key):
+            errors.append("That is not a WireGuard public key. It is 44 characters and ends in =.")
+        elif database.key_in_use(key):
+            errors.append("That public key is already used. Create a new tunnel in the app.")
+        if errors:
+            return page(request, "status.html", status_code=400, join=join, token=token,
+                        errors=errors)
+        database.set_key(join.id, key)
+        request.session["flash"] = "Your public key was saved."
+        return RedirectResponse(f"/status/{token}", status_code=303)
+
+    # ----------------------------------------------------------------- admin
+
+    def admin_or_none(request: Request) -> Optional[dict[str, str]]:
+        admin = request.session.get("admin")
+        if admin and admin.get("sub") in settings.admin_subs:
+            return admin
+        return None
+
+    def check_csrf(request: Request, token: str) -> bool:
+        expected = request.session.get("csrf", "")
+        return bool(expected) and secrets.compare_digest(expected, token)
+
+    @app.get("/admin/login")
+    def login(request: Request):
+        try:
+            url, pending = oidc.start()
+        except SignInError as error:
+            return page(request, "message.html", status_code=502, title="Sign-in failed",
+                        body=str(error))
+        request.session["oidc"] = pending
+        return RedirectResponse(url, status_code=303)
+
+    @app.get("/admin/callback")
+    def callback(request: Request, code: str = "", state: str = "", error: str = ""):
+        pending = request.session.pop("oidc", None)
+        if error or not code:
+            return page(request, "message.html", status_code=400, title="Sign-in cancelled",
+                        body="TG11 Accounts did not sign you in.")
+        try:
+            user = oidc.finish(pending, code=code, state=state)
+        except SignInError as failure:
+            return page(request, "message.html", status_code=400, title="Sign-in failed",
+                        body=str(failure))
+        if user.get("sub") not in settings.admin_subs:
+            request.session.clear()
+            return page(request, "message.html", status_code=403, title="No access",
+                        body="This TG11 account cannot manage Veil.")
+        request.session.clear()
+        request.session["admin"] = {
+            "sub": user["sub"],
+            "name": user.get("preferred_username") or user.get("name") or "admin",
+        }
+        request.session["csrf"] = secrets.token_urlsafe(24)
+        return RedirectResponse("/admin", status_code=303)
+
+    @app.post("/admin/logout")
+    def logout(request: Request, csrf: str = Form("")):
+        if check_csrf(request, csrf):
+            request.session.clear()
+        return RedirectResponse("/", status_code=303)
+
+    @app.get("/admin", response_class=HTMLResponse)
+    def admin_home(request: Request):
+        admin = admin_or_none(request)
+        if admin is None:
+            return RedirectResponse("/admin/login", status_code=303)
+        try:
+            gateway_status, gateway_error = gateway.status(), None
+        except GatewayError as failure:
+            gateway_status, gateway_error = None, str(failure)
+        joins = database.all()
+        by_peer = {join.peer_name: join for join in joins if join.peer_name}
+        return page(request, "admin.html", admin=admin, csrf=request.session.get("csrf"),
+                    gateway=gateway_status, gateway_error=gateway_error, joins=joins,
+                    by_peer=by_peer, devices=DEVICES)
+
+    @app.post("/admin/devices")
+    def add_device(request: Request, csrf: str = Form(""), name: str = Form(""),
+                   device: str = Form(""), public_key: str = Form("")):
+        """Add a device straight away, without a join request."""
+        admin = admin_or_none(request)
+        if admin is None or not check_csrf(request, csrf):
+            return Response("Forbidden", status_code=403)
+        name, key = name.strip(), public_key.strip()
+        if not 1 <= len(name) <= 80:
+            request.session["flash"] = "Give the device a name, at most 80 characters."
+        elif device not in DEVICES:
+            request.session["flash"] = "Choose the kind of device."
+        elif not valid_public_key(key):
+            request.session["flash"] = (
+                "That is not a WireGuard public key. It is 44 characters and ends in =.")
+        elif database.key_in_use(key):
+            request.session["flash"] = "That public key is already used by another device."
+        else:
+            join, token = database.create(
+                name=name, email="", device=device, reason=f"Added by {admin['name']}.",
+                public_key=key, ip="admin",
+            )
+            peer = peer_name(join.id, name)
+            try:
+                added = gateway.add(peer, key)
+            except GatewayError as failure:
+                database.delete(join.id)
+                request.session["flash"] = f"The gateway did not add {peer}: {failure}"
+            else:
+                database.approve(join.id, by=admin["name"], peer_name=added.name,
+                                 address=added.address,
+                                 gateway_public_key=added.gateway_public_key)
+                request.session["flash"] = (
+                    f"Added {name} at {added.address}. Send them this link for the settings: "
+                    f"{settings.base_url}/status/{token}")
+        return RedirectResponse("/admin", status_code=303)
+
+    @app.post("/admin/requests/{request_id}/{action}")
+    def decide(request: Request, request_id: int, action: str, csrf: str = Form(""),
+               confirm: str = Form("")):
+        admin = admin_or_none(request)
+        if admin is None or not check_csrf(request, csrf):
+            return Response("Forbidden", status_code=403)
+        join = database.get(request_id)
+        if join is None or action not in {"approve", "deny", "revoke", "link"}:
+            return Response("Not found", status_code=404)
+        who = admin["name"]
+
+        if action == "approve" and join.state == "pending":
+            if not join.public_key:
+                request.session["flash"] = (
+                    f"Request {join.id} has no public key yet. They can add one on their "
+                    "status page.")
+            else:
+                name = peer_name(join.id, join.name)
+                try:
+                    peer = gateway.add(name, join.public_key)
+                except GatewayError as failure:
+                    request.session["flash"] = f"The gateway did not add {name}: {failure}"
+                else:
+                    database.approve(join.id, by=who, peer_name=peer.name, address=peer.address,
+                                     gateway_public_key=peer.gateway_public_key)
+                    request.session["flash"] = (
+                        f"Approved {join.name}. They have {peer.address} and can see their "
+                        "settings on their status page.")
+        elif action == "deny" and join.state == "pending":
+            database.deny(join.id, by=who)
+            request.session["flash"] = f"Denied the request from {join.name}."
+        elif action == "link" and join.state == "approved":
+            token = database.new_token(join.id)
+            request.session["flash"] = (
+                f"New settings link for {join.name} (the old one no longer works): "
+                f"{settings.base_url}/status/{token}")
+        elif action == "revoke" and join.state == "approved" and join.peer_name:
+            if confirm != "yes":
+                request.session["flash"] = "Tick the box to confirm removing access."
+            else:
+                try:
+                    gateway.remove(join.peer_name)
+                except GatewayError as failure:
+                    request.session["flash"] = (
+                        f"The gateway did not remove {join.peer_name}: {failure}")
+                else:
+                    database.revoke(join.id, by=who)
+                    request.session["flash"] = f"Removed {join.name}'s access."
+        return RedirectResponse("/admin", status_code=303)
+
+    @app.get("/healthz")
+    def healthz():
+        return {"ok": True}
+
+    return app
+
+
+def main_app() -> FastAPI:
+    return create_app(Settings.from_env())

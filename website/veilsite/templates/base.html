@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Veil{% endblock %}</title>
+  <meta name="description" content="Veil is an open-source, self-hosted network privacy suite: a DNS resolver you control and a full VPN tunnel with tested leak prevention.">
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+</head>
+<body>
+  <header class="top">
+    <div class="wrap row">
+      <a class="brand" href="/"><img src="/static/favicon.svg" alt="" width="22" height="22"> Veil</a>
+      <nav>
+        <a href="/#how">How it works</a>
+        <a href="/#join">Request to join</a>
+        <a href="https://github.com/tg11-org/Veil">GitHub</a>
+        {% if admin %}<a href="/admin">Admin</a>{% endif %}
+      </nav>
+    </div>
+  </header>
+  <main class="wrap">
+    {% if flash %}<p class="flash" role="status">{{ flash }}</p>{% endif %}
+    {% block content %}{% endblock %}
+  </main>
+  <footer class="wrap foot">
+    <p>Veil is open source under the <a href="https://github.com/tg11-org/Veil/blob/main/LICENSE">Mozilla Public License 2.0</a>. A <a href="https://tg11.org">TG11</a> project.</p>
+  </footer>
+</body>
+</html>
