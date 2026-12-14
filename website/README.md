@@ -16,7 +16,7 @@ an admin page for the TG11 gateway.
 
 | Part | Runs as | What it does |
 | --- | --- | --- |
-| `veilsite.service` | `veilsite` | FastAPI app on 127.0.0.1:8796, behind Apache. SQLite in `/var/lib/veilsite`. Hardened, with no rights on the gateway. |
+| `veilsite.service` | `veilsite` | FastAPI app on 127.0.0.1:8796, behind Apache. SQLite in `/var/lib/veilsite`. Hardened, with no rights on the gateway. No access log, because status links carry a secret. |
 | `veilsite-gateway.socket` + `@.service` | root | Takes one JSON command per connection on `/run/veilsite-gateway.sock` (group `veilsite`) and runs `veilrelay`. Accepts only `status`, and `peer add` / `peer remove` for clients named `web-*`, so it can never touch clients added by hand. |
 | `deploy/apache/veil.tg11.org.conf` | Apache | TLS with the Cloudflare origin certificate, reverse proxy. Status links are left out of the access log. |
 

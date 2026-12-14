@@ -9,7 +9,7 @@ Group=veilsite
 EnvironmentFile=/etc/veilsite/env
 Environment=PYTHONUNBUFFERED=1
 WorkingDirectory=/opt/veilsite
-ExecStart=/opt/veilsite/.venv/bin/uvicorn veilsite.app:main_app --factory --app-dir /opt/veilsite --host 127.0.0.1 --port 8796 --workers 1 --proxy-headers --forwarded-allow-ips=127.0.0.1 --no-server-header
+ExecStart=/opt/veilsite/.venv/bin/uvicorn veilsite.app:main_app --factory --app-dir /opt/veilsite --host 127.0.0.1 --port 8796 --workers 1 --proxy-headers --forwarded-allow-ips=127.0.0.1 --no-server-header --no-access-log
 Restart=always
 RestartSec=3
 StateDirectory=veilsite
