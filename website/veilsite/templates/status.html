@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Your request · Veil{% endblock %}
+{% block content %}
+<section>
+  <h1>Your request</h1>
+  <p class="muted">Sent {{ join.created_at[:10] }} by {{ join.name }} for {{ join.device }}. Keep this page's address private: anyone with it can see this page.</p>
+
+  {% if join.state == "pending" %}
+    <p class="badge pending">Waiting for review</p>
+    {% if join.public_key %}
+      <p>Your public key is saved. Check back here later.</p>
+      <p class="mono small">{{ join.public_key }}</p>
+    {% else %}
+      <p>Your request cannot be approved until you add the public key from your WireGuard app.</p>
+      {% if errors %}<div class="errors" role="alert"><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>{% endif %}
+      <form class="card" method="post" action="/status/{{ token }}/key">
+        <label>WireGuard public key <input name="public_key" maxlength="44" required spellcheck="false" autocomplete="off" class="mono" placeholder="44 characters ending in ="></label>
+        <button class="button" type="submit">Save key</button>
+      </form>
+    {% endif %}
+
+  {% elif join.state == "approved" %}
+    <p class="badge ok">Approved</p>
+    <p>Open the tunnel you started in the WireGuard app and fill it in like this. Keep the private key the app made, and do not share it with anyone.</p>
+<pre class="config">[Interface]
+PrivateKey = (the key your app made)
+Address = {{ join.address }}
+DNS = {{ settings.client_dns }}
+
+[Peer]
+PublicKey = {{ join.gateway_public_key }}
+Endpoint = {{ settings.public_endpoint }}
+AllowedIPs = 0.0.0.0/0, ::/0
+PersistentKeepalive = 25</pre>
+    <p class="muted small">The gateway has no IPv6 yet. <code>::/0</code> keeps IPv6 traffic in the tunnel, where it is dropped, so it cannot leak around it.</p>
+    <p>Save, then switch the tunnel on. To check it works, your IP address on <a href="https://ifconfig.me">ifconfig.me</a> should now be the gateway's.</p>
+
+  {% elif join.state == "denied" %}
+    <p class="badge no">Not approved</p>
+    <p>This request was not approved. You can still run Veil on your own server; see <a href="https://github.com/tg11-org/Veil">GitHub</a>.</p>
+
+  {% else %}
+    <p class="badge no">Access ended</p>
+    <p>This device no longer has access to the gateway.</p>
+  {% endif %}
+</section>
+{% endblock %}

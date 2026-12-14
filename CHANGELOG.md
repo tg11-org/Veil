@@ -11,6 +11,7 @@ This project follows [Semantic Versioning](https://semver.org).
 - `doctor` and `status` report the tunnel.
 - Profile setting `cloak.config`, the path of `cloak.toml`.
 - Test of the whole suite with systemd, reboots, ufw and packet capture: `integration-tests/full-tunnel.sh`.
+- `website/`: veil.tg11.org, with a form to request access to the TG11 gateway and an admin page (sign in with TG11) to review requests, add devices and see the gateway's clients.
 
 ### Changed
 

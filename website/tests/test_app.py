@@ -1,0 +1,301 @@
+import json
+import re
+import socket
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from veilsite import app as appmod
+from veilsite.gateway import Gateway, GatewayError, NewPeer, peer_name, valid_public_key
+from veilsite.settings import Settings
+
+KEY = "4PnKGiTZjVg/9s1UbZudrWdVj7aGUO4RYIkp0AgKkzE="
+KEY2 = "yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk="
+GW_KEY = "HIgo9xNzJMWLKASShiTqIybxZ0U3wGLiUeJ1PKf8ykw="
+ADMIN = "237abcff-0000-0000-0000-000000000000"
+
+
+class FakeGateway:
+    def __init__(self):
+        self.peers = {}
+        self.fail = None
+
+    def status(self):
+        if self.fail:
+            raise GatewayError(self.fail)
+        return {"state": "running", "interface": "veilrelay0", "version": "0.2.0",
+                "peers": [{"name": n, "connected": True, "received_bytes": 2048,
+                           "sent_bytes": 10, "seconds_since_handshake": 30}
+                          for n in self.peers]}
+
+    def add(self, name, key):
+        if self.fail:
+            raise GatewayError(self.fail)
+        self.peers[name] = key
+        return NewPeer(name=name, address=f"10.77.0.{len(self.peers) + 2}/32",
+                       gateway_public_key=GW_KEY)
+
+    def remove(self, name):
+        self.peers.pop(name)
+
+
+class FakeOidc:
+    def __init__(self, sub=ADMIN):
+        self.sub = sub
+
+    def start(self):
+        return "https://accounts.example/authorize?x=1", {"state": "s1", "nonce": "n", "verifier": "v"}
+
+    def finish(self, pending, *, code, state):
+        assert pending["state"] == state
+        return {"sub": self.sub, "preferred_username": "gage"}
+
+
+@pytest.fixture
+def env(tmp_path):
+    settings = Settings(secret_key="x" * 40, database=str(tmp_path / "db.sqlite3"),
+                        base_url="http://testserver", admin_subs=frozenset({ADMIN}),
+                        min_form_seconds=0)
+    gateway = FakeGateway()
+    oidc = FakeOidc()
+    client = TestClient(appmod.create_app(settings, gateway=gateway, oidc=oidc))
+    return client, gateway, oidc
+
+
+def stamp(client):
+    page = client.get("/").text
+    return re.search(r'name="stamp" value="([^"]+)"', page).group(1)
+
+
+def join(client, **fields):
+    data = {"name": "Dana", "email": "dana@example.com", "device": "Android",
+            "reason": "Travel", "public_key": KEY, "stamp": stamp(client)}
+    data.update(fields)
+    return client.post("/request", data=data, follow_redirects=False)
+
+
+def login(client):
+    r = client.get("/admin/login", follow_redirects=False)
+    assert r.status_code == 303
+    r = client.get("/admin/callback?code=c&state=s1", follow_redirects=False)
+    assert r.headers["location"] == "/admin"
+    page = client.get("/admin").text
+    return re.search(r'name="csrf" value="([^"]+)"', page).group(1)
+
+
+def test_public_page_and_headers(env):
+    client, _, _ = env
+    r = client.get("/")
+    assert r.status_code == 200
+    assert "Request to join" in r.text
+    assert "frame-ancestors 'none'" in r.headers["content-security-policy"]
+    assert r.headers["referrer-policy"] == "no-referrer"
+
+
+def test_request_flow_and_approval(env):
+    client, gateway, _ = env
+    r = join(client)
+    assert r.status_code == 303
+    status_url = r.headers["location"]
+    page = client.get(status_url)
+    assert "Waiting for review" in page.text
+    assert page.headers["cache-control"] == "no-store"
+
+    csrf = login(client)
+    admin = client.get("/admin").text
+    assert "Dana" in admin and "veilrelay0" in admin
+
+    r = client.post("/admin/requests/1/approve", data={"csrf": csrf}, follow_redirects=False)
+    assert r.status_code == 303
+    assert gateway.peers == {"web-1-dana": KEY}
+    page = client.get(status_url).text
+    assert "Approved" in page and GW_KEY in page and "10.77.0.3/32" in page
+    assert "relay0.tg11.org:51820" in page and "::/0" in page
+
+    r = client.post("/admin/requests/1/revoke", data={"csrf": csrf, "confirm": "yes"})
+    assert gateway.peers == {}
+    assert "Access ended" in client.get(status_url).text
+
+
+def test_validation_honeypot_and_limits(env):
+    client, _, _ = env
+    r = join(client, public_key="not-a-key", email="nope")
+    assert r.status_code == 400
+    assert "not a WireGuard public key" in r.text and "email address" in r.text
+
+    r = join(client, website="spam")
+    assert r.status_code == 200 and "Request received" in r.text
+
+    r = join(client, stamp="forged")
+    assert r.status_code == 400 and "expired" in r.text
+
+    assert join(client).status_code == 303
+    r = join(client, email="dana@example.com", public_key=KEY2)
+    assert "already waiting" in r.text
+    r = join(client, email="other@example.com")
+    assert "already used" in r.text
+    assert join(client, email="b@example.com", public_key="").status_code == 303
+    assert join(client, email="c@example.com", public_key="").status_code == 303
+    r = join(client, email="d@example.com", public_key="")
+    assert "Too many requests" in r.text
+
+
+def test_key_added_later(env):
+    client, _, _ = env
+    url = join(client, public_key="").headers["location"]
+    assert "cannot be approved until" in client.get(url).text
+    r = client.post(url + "/key", data={"public_key": KEY}, follow_redirects=True)
+    assert "Your public key is saved" in r.text
+
+
+def test_admin_requires_allowed_account(env):
+    client, gateway, oidc = env
+    assert client.get("/admin", follow_redirects=False).headers["location"] == "/admin/login"
+    oidc.sub = "someone-else"
+    client.get("/admin/login", follow_redirects=False)
+    r = client.get("/admin/callback?code=c&state=s1")
+    assert r.status_code == 403
+    assert client.get("/admin", follow_redirects=False).status_code == 303
+    join(client)
+    r = client.post("/admin/requests/1/approve", data={"csrf": "x"})
+    assert r.status_code == 403
+    assert gateway.peers == {}
+
+
+def test_csrf_is_checked(env):
+    client, gateway, _ = env
+    join(client)
+    login(client)
+    r = client.post("/admin/requests/1/approve", data={"csrf": "wrong"})
+    assert r.status_code == 403
+    r = client.post("/admin/devices", data={"csrf": "wrong", "name": "x",
+                                            "device": "Android", "public_key": KEY})
+    assert r.status_code == 403
+    assert gateway.peers == {}
+
+
+def test_admin_adds_a_device_directly(env):
+    client, gateway, _ = env
+    csrf = login(client)
+    r = client.post("/admin/devices", data={"csrf": csrf, "name": "Sam's phone",
+                                            "device": "iPhone or iPad", "public_key": KEY},
+                    follow_redirects=True)
+    assert gateway.peers == {"web-1-sam-s-phone": KEY}
+    link = re.search(r"http://testserver(/status/[A-Za-z0-9_-]+)", r.text).group(1)
+    page = client.get(link).text
+    assert "Approved" in page and GW_KEY in page
+
+    # A new link replaces the old one.
+    r = client.post("/admin/requests/1/link", data={"csrf": csrf}, follow_redirects=True)
+    new = re.search(r"http://testserver(/status/[A-Za-z0-9_-]+)", r.text).group(1)
+    assert new != link
+    assert client.get(link).status_code == 404
+    assert client.get(new).status_code == 200
+
+
+def test_admin_add_failure_leaves_nothing(env):
+    client, gateway, _ = env
+    csrf = login(client)
+    gateway.fail = "no address is left"
+    r = client.post("/admin/devices", data={"csrf": csrf, "name": "x",
+                                            "device": "Linux", "public_key": KEY},
+                    follow_redirects=True)
+    assert "no address is left" in r.text
+    gateway.fail = None
+    assert "No requests yet" in client.get("/admin").text
+
+
+def test_gateway_error_is_shown(env):
+    client, gateway, _ = env
+    csrf = login(client)
+    gateway.fail = "the gateway helper cannot be reached"
+    assert "cannot be reached" in client.get("/admin").text
+
+
+def test_peer_names_and_keys():
+    assert peer_name(12, "Dana Smith") == "web-12-dana-smith"
+    assert peer_name(3, "Zoë") == "web-3-zoe"
+    assert peer_name(4, "!!!") == "web-4"
+    assert len(peer_name(123456, "a" * 80)) <= 32
+    assert valid_public_key(KEY)
+    assert not valid_public_key(KEY[:-1])
+    assert not valid_public_key("A" * 42 + "B=")  # last character before = must be valid
+
+
+# ------------------------------------------------------------ gateway helper
+
+HELPER = Path(__file__).resolve().parents[1] / "helper" / "veilsite-gateway"
+
+
+def run_helper(command, tmp_path, fake_output='{"ok":true,"data":{"state":"running"}}', code=0):
+    fake = tmp_path / "veilrelay"
+    log = tmp_path / "args"
+    fake.write_text(f"#!/bin/sh\necho \"$@\" > {log}\necho '{fake_output}'\nexit {code}\n")
+    fake.chmod(0o755)
+    source = HELPER.read_text().replace('"/usr/bin/veilrelay"', repr(str(fake)))
+    script = tmp_path / "helper.py"
+    script.write_text(source)
+    result = subprocess.run([sys.executable, str(script)], input=json.dumps(command) + "\n",
+                            capture_output=True, text=True, timeout=30)
+    args = log.read_text().strip() if log.exists() else None
+    return json.loads(result.stdout), args
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a POSIX shell")
+def test_helper_allows_only_known_commands(tmp_path):
+    reply, args = run_helper({"action": "status"}, tmp_path)
+    assert reply["ok"] and args == "--json status"
+
+    reply, args = run_helper({"action": "add", "name": "web-3-dana", "public_key": KEY}, tmp_path)
+    assert reply["ok"] and args == f"--json peer add web-3-dana --public-key {KEY}"
+
+    for bad in (
+        {"action": "remove", "name": "iphone"},
+        {"action": "remove", "name": "web-1 -c /tmp/x"},
+        {"action": "add", "name": "web-1", "public_key": "--config=/tmp/x"},
+        {"action": "shell"},
+        ["status"],
+    ):
+        (tmp_path / "args").unlink(missing_ok=True)
+        reply, args = run_helper(bad, tmp_path)
+        assert not reply["ok"] and args is None, bad
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a POSIX shell")
+def test_helper_reports_veilrelay_errors(tmp_path):
+    reply, _ = run_helper({"action": "remove", "name": "web-1"}, tmp_path,
+                          fake_output='{"ok":false,"data":{"error":"no peer web-1"}}', code=1)
+    assert reply == {"ok": False, "data": None, "error": "no peer web-1"}
+
+
+@pytest.mark.skipif(not hasattr(socket, "AF_UNIX") or sys.platform == "win32",
+                    reason="needs Unix sockets")
+def test_gateway_client_over_socket(tmp_path):
+    path = str(tmp_path / "gw.sock")
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(path)
+    server.listen(1)
+    received = []
+
+    def serve():
+        conn, _ = server.accept()
+        with conn:
+            received.append(conn.makefile().readline())
+            client_config = f'[interface]\npublic_key = "x"\n\n[peer]\npublic_key = "{GW_KEY}"\n'
+            conn.sendall(json.dumps({"ok": True, "data": {
+                "addresses": ["10.77.0.3/32"], "client_config": client_config}}).encode())
+
+    thread = threading.Thread(target=serve)
+    thread.start()
+    peer = Gateway(path, timeout=5).add("web-1-dana", KEY)
+    thread.join()
+    server.close()
+    assert json.loads(received[0]) == {"action": "add", "name": "web-1-dana", "public_key": KEY}
+    assert peer.address == "10.77.0.3/32" and peer.gateway_public_key == GW_KEY
+
+    with pytest.raises(GatewayError):
+        Gateway(str(tmp_path / "missing.sock"), timeout=1).status()

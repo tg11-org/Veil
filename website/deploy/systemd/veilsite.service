@@ -1,0 +1,34 @@
+[Unit]
+Description=Veil website (veil.tg11.org)
+After=network-online.target veilsite-gateway.socket
+Wants=network-online.target veilsite-gateway.socket
+
+[Service]
+User=veilsite
+Group=veilsite
+EnvironmentFile=/etc/veilsite/env
+Environment=PYTHONUNBUFFERED=1
+WorkingDirectory=/opt/veilsite
+ExecStart=/opt/veilsite/.venv/bin/uvicorn veilsite.app:main_app --factory --app-dir /opt/veilsite --host 127.0.0.1 --port 8796 --workers 1 --proxy-headers --forwarded-allow-ips=127.0.0.1 --no-server-header
+Restart=always
+RestartSec=3
+StateDirectory=veilsite
+StateDirectoryMode=0750
+UMask=0027
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=true
+LockPersonality=true
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

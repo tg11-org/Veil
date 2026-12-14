@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="hero">
+  <p class="eyebrow">Privacy by architecture</p>
+  <h1>Your traffic, through a tunnel you can check.</h1>
+  <p class="lead">Veil is an open-source, self-hosted network privacy suite: a DNS resolver you control, and a full VPN tunnel with tested leak prevention. No telemetry, and no account needed to run it yourself.</p>
+  <p class="actions"><a class="button" href="#join">Request to join</a> <a class="button ghost" href="https://github.com/tg11-org/Veil">Read the code</a></p>
+</section>
+
+<section class="notice">
+  <strong>Early development (0.2).</strong> Automated tests check for leaks with packet capture, but nobody has reviewed the code independently yet. Do not rely on Veil where a leak would put you in danger.
+</section>
+
+<section id="how">
+  <h2>How it works</h2>
+  <div class="grid">
+    <article><h3>Relay</h3><p>The gateway. Your device connects to it with WireGuard, and your traffic leaves the internet from there instead of from your own network.</p></article>
+    <article><h3>Umbra</h3><p>The DNS resolver on the gateway. Your lookups stay inside the tunnel and are answered on the gateway, not by your local network. It can also use encrypted DNS upstream.</p></article>
+    <article><h3>Cloak</h3><p>The client for Linux, with a kill switch that blocks traffic whenever the tunnel is down.</p></article>
+    <article><h3>Mist</h3><p>Research into resisting traffic analysis. Not in use yet.</p></article>
+  </div>
+  <p class="muted">Every part works on its own, and you can run all of it on your own server. The <a href="https://github.com/tg11-org/Veil/blob/main/docs/security/threat-model.md">threat model</a> explains what Veil protects and what it does not.</p>
+</section>
+
+<section id="join">
+  <h2>Request to join the TG11 gateway</h2>
+  <p>TG11 runs a Veil gateway that a few people can use. Each request is read by a person, and nobody is added automatically.</p>
+  <ol class="steps">
+    <li>Install the official <strong>WireGuard</strong> app on your device.</li>
+    <li>In the app, add a tunnel <em>from scratch</em> (on iPhone: <em>Create from scratch</em>) and let it generate a key pair. Do not save it yet.</li>
+    <li>Copy the <strong>public key</strong> into the form below. The private key never leaves your device.</li>
+    <li>After you send the form you get a private link. Once your request is approved, it shows the settings to finish the tunnel.</li>
+  </ol>
+
+  {% if errors %}
+  <div class="errors" role="alert"><p>Please fix this:</p><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>
+  {% endif %}
+
+  <form class="card" method="post" action="/request">
+    <input type="hidden" name="stamp" value="{{ stamp }}">
+    <div class="trap" aria-hidden="true"><label>Website <input name="website" tabindex="-1" autocomplete="off"></label></div>
+    <label>Name <input name="name" maxlength="80" required value="{{ form.name or '' }}" autocomplete="name"></label>
+    <label>Email <input name="email" type="email" maxlength="200" required value="{{ form.email or '' }}" autocomplete="email"><small>Only used to reach you about this request.</small></label>
+    <label>Device
+      <select name="device" required>
+        <option value="">Choose…</option>
+        {% for d in devices %}<option{% if form.device == d %} selected{% endif %}>{{ d }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Why do you want to join? <textarea name="reason" rows="3" maxlength="1000" required>{{ form.reason or '' }}</textarea></label>
+    <label>WireGuard public key <span class="muted">(optional now, needed before approval)</span>
+      <input name="public_key" maxlength="44" spellcheck="false" autocomplete="off" class="mono" placeholder="44 characters ending in =" value="{{ form.public_key or '' }}">
+    </label>
+    <button class="button" type="submit">Send request</button>
+  </form>
+</section>
+{% endblock %}
