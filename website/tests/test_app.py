@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from veilsite import app as appmod
-from veilsite.gateway import Gateway, GatewayError, NewPeer, peer_name, valid_public_key
+from veilsite.gateway import Gateway, GatewayError, NewPeer, peer_name, valid_group, valid_public_key
 from veilsite.settings import Settings
 
 KEY = "4PnKGiTZjVg/9s1UbZudrWdVj7aGUO4RYIkp0AgKkzE="
@@ -22,22 +22,30 @@ ADMIN = "237abcff-0000-0000-0000-000000000000"
 class FakeGateway:
     def __init__(self):
         self.peers = {}
+        self.groups = {}
         self.fail = None
 
     def status(self):
         if self.fail:
             raise GatewayError(self.fail)
         return {"state": "running", "interface": "veilrelay0", "version": "0.2.0",
-                "peers": [{"name": n, "connected": True, "received_bytes": 2048,
+                "peers": [{"name": n, "group": self.groups.get(n), "connected": True, "received_bytes": 2048,
                            "sent_bytes": 10, "seconds_since_handshake": 30}
                           for n in self.peers]}
 
-    def add(self, name, key):
+    def add(self, name, key, group=None):
         if self.fail:
             raise GatewayError(self.fail)
         self.peers[name] = key
+        self.groups[name] = group
         return NewPeer(name=name, address=f"10.77.0.{len(self.peers) + 2}/32",
                        gateway_public_key=GW_KEY)
+
+    def set_group(self, name, group):
+        if self.fail:
+            raise GatewayError(self.fail)
+        assert name in self.peers
+        self.groups[name] = group
 
     def remove(self, name):
         self.peers.pop(name)
@@ -209,6 +217,45 @@ def test_admin_add_failure_leaves_nothing(env):
     assert "No requests yet" in client.get("/admin").text
 
 
+def test_groups(env):
+    client, gateway, _ = env
+    csrf = login(client)
+
+    def post(path, **data):
+        return client.post(path, data={"csrf": csrf, **data}, follow_redirects=True).text
+
+    device = {"name": "Phone", "device": "Android", "public_key": KEY}
+    assert "A group name is" in post("/admin/devices", **device, group="not ok")
+    assert gateway.peers == {}
+    post("/admin/devices", **device, group=" Home ")
+    assert gateway.groups == {"web-1-phone": "home"}
+
+    # The person who asks to join cannot choose a group.
+    link = join(client, public_key=KEY2, group="home").headers["location"]
+    assert "A group name is" in post("/admin/requests/2/approve", group="--none")
+    assert "web-2-dana" not in gateway.peers
+    page = post("/admin/requests/2/approve")
+    assert gateway.groups["web-2-dana"] is None
+    assert '<option value="home">' in page
+    assert "home" not in client.get(link).text
+
+    assert "now in the group home" in post("/admin/requests/2/group", group="home")
+    assert gateway.groups["web-2-dana"] == "home"
+    assert "A group name is" in post("/admin/requests/2/group", group="-x")
+    assert gateway.groups["web-2-dana"] == "home"
+    assert "in no group" in post("/admin/requests/2/group", group="")
+    assert gateway.groups["web-2-dana"] is None
+
+    r = client.post("/admin/requests/2/group", data={"csrf": "wrong", "group": "home"})
+    assert r.status_code == 403 and gateway.groups["web-2-dana"] is None
+
+    # Without the current group, an empty box could clear it by accident.
+    assert "Save group" in client.get("/admin").text
+    gateway.fail = "down"
+    assert "did not change the group" in post("/admin/requests/2/group", group="home")
+    assert "Save group" not in client.get("/admin").text
+
+
 def test_gateway_error_is_shown(env):
     client, gateway, _ = env
     csrf = login(client)
@@ -221,6 +268,8 @@ def test_peer_names_and_keys():
     assert peer_name(3, "Zoë") == "web-3-zoe"
     assert peer_name(4, "!!!") == "web-4"
     assert len(peer_name(123456, "a" * 80)) <= 32
+    assert all(map(valid_group, ("home", "a", "0-b", "a" * 32)))
+    assert not any(map(valid_group, ("", "Home", "-a", "a b", "a\n", "é", "a" * 33)))
     assert valid_public_key(KEY)
     assert not valid_public_key(KEY[:-1])
     assert not valid_public_key("A" * 42 + "B=")  # last character before = must be valid
@@ -253,7 +302,19 @@ def test_helper_allows_only_known_commands(tmp_path):
     reply, args = run_helper({"action": "add", "name": "web-3-dana", "public_key": KEY}, tmp_path)
     assert reply["ok"] and args == f"--json peer add web-3-dana --public-key {KEY}"
 
+    add = {"action": "add", "name": "web-3-dana", "public_key": KEY}
+    reply, args = run_helper({**add, "group": "home"}, tmp_path)
+    assert reply["ok"] and args == f"--json peer add web-3-dana --public-key {KEY} --group home"
+    for group, option in (("home", "home"), (None, "--none")):
+        reply, args = run_helper({"action": "group", "name": "web-3-dana", "group": group}, tmp_path)
+        assert reply["ok"] and args == f"--json peer group web-3-dana {option}"
+
     for bad in (
+        {**add, "group": "--config=/tmp/x"},
+        {**add, "group": ["home"]},
+        {"action": "group", "name": "iphone", "group": "home"},
+        {"action": "group", "name": "web-3-dana", "group": "home\n"},
+        {"action": "group", "name": "web-3-dana", "group": ""},
         {"action": "remove", "name": "iphone"},
         {"action": "remove", "name": "web-1 -c /tmp/x"},
         {"action": "add", "name": "web-1", "public_key": "--config=/tmp/x"},

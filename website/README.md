@@ -10,20 +10,32 @@ an admin page for the TG11 gateway.
 - **Admin** (`/admin`): sign in with TG11 Accounts. Only the account ids in
   `VEILSITE_ADMIN_SUBS` get in. It shows the gateway's state and clients from
   `veilrelay status`, lists requests to approve or deny, can add a device
-  directly from a public key, makes a new settings link, and removes access.
+  directly from a public key, puts devices in groups, makes a new settings
+  link, and removes access.
 
 ## How it is put together
 
 | Part | Runs as | What it does |
 | --- | --- | --- |
 | `veilsite.service` | `veilsite` | FastAPI app on 127.0.0.1:8796, behind Apache. SQLite in `/var/lib/veilsite`. Hardened, with no rights on the gateway. No access log, because status links carry a secret. |
-| `veilsite-gateway.socket` + `@.service` | root | Takes one JSON command per connection on `/run/veilsite-gateway.sock` (group `veilsite`) and runs `veilrelay`. Accepts only `status`, and `peer add` / `peer remove` for clients named `web-*`, so it can never touch clients added by hand. |
+| `veilsite-gateway.socket` + `@.service` | root | Takes one JSON command per connection on `/run/veilsite-gateway.sock` (group `veilsite`) and runs `veilrelay`. Accepts only `status`, and `peer add` / `peer group` / `peer remove` for clients named `web-*`, so it can never change clients added by hand. |
 | `deploy/apache/veil.tg11.org.conf` | Apache | TLS with the Cloudflare origin certificate, reverse proxy. Status links are left out of the access log. |
 
 Spam protection on the form: a hidden trap field, a signed time stamp (too
 fast or older than a day is refused), 3 requests per address per hour (from
 `CF-Connecting-IP`; the server only accepts web traffic from Cloudflare), one
 open request per email address, and at most 50 open requests.
+
+## Groups
+
+Devices in the same group can reach each other; see Relay's deployment guide.
+Relay stores the groups, and this site only shows and sets them. Only the
+admin sees them. This needs a Relay with `veilrelay peer group`, so update
+Relay before this site.
+
+Clients added by hand are shown with their group, but the site cannot change
+it. Use `veilrelay peer group NAME GROUP` on the server. The site can put its
+own clients in the same group, and those can then reach the hand-added ones.
 
 ## Install on tg11
 

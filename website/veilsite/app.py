@@ -16,13 +16,15 @@ from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import db as dbmod
-from .gateway import Gateway, GatewayError, peer_name, valid_public_key
+from .gateway import Gateway, GatewayError, peer_name, valid_group, valid_public_key
 from .oidc import Client as OidcClient
 from .oidc import SignInError
 from .settings import Settings
 
 HERE = Path(__file__).parent
 DEVICES = ["iPhone or iPad", "Android", "macOS", "Windows", "Linux", "Other"]
+BAD_GROUP = ("A group name is 1 to 32 lowercase letters, digits or hyphens, and cannot start "
+             "with a hyphen.")
 EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]+\.[^@\s]{2,}$")
 
 SECURITY_HEADERS = {
@@ -254,18 +256,22 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
             gateway_status, gateway_error = None, str(failure)
         joins = database.all()
         by_peer = {join.peer_name: join for join in joins if join.peer_name}
+        # The gateway's configuration is the only place that stores groups.
+        peers = {peer["name"]: peer for peer in (gateway_status or {}).get("peers", [])}
+        groups = sorted({peer["group"] for peer in peers.values() if peer.get("group")})
         return page(request, "admin.html", admin=admin, csrf=request.session.get("csrf"),
                     gateway=gateway_status, gateway_error=gateway_error, joins=joins,
-                    by_peer=by_peer, devices=DEVICES)
+                    by_peer=by_peer, peers=peers, groups=groups, devices=DEVICES)
 
     @app.post("/admin/devices")
     def add_device(request: Request, csrf: str = Form(""), name: str = Form(""),
-                   device: str = Form(""), public_key: str = Form("")):
+                   device: str = Form(""), public_key: str = Form(""),
+                   group: str = Form("")):
         """Add a device straight away, without a join request."""
         admin = admin_or_none(request)
         if admin is None or not check_csrf(request, csrf):
             return Response("Forbidden", status_code=403)
-        name, key = name.strip(), public_key.strip()
+        name, key, group = name.strip(), public_key.strip(), group.strip().lower()
         if not 1 <= len(name) <= 80:
             request.session["flash"] = "Give the device a name, at most 80 characters."
         elif device not in DEVICES:
@@ -275,6 +281,8 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
                 "That is not a WireGuard public key. It is 44 characters and ends in =.")
         elif database.key_in_use(key):
             request.session["flash"] = "That public key is already used by another device."
+        elif group and not valid_group(group):
+            request.session["flash"] = BAD_GROUP
         else:
             join, token = database.create(
                 name=name, email="", device=device, reason=f"Added by {admin['name']}.",
@@ -282,7 +290,7 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
             )
             peer = peer_name(join.id, name)
             try:
-                added = gateway.add(peer, key)
+                added = gateway.add(peer, key, group or None)
             except GatewayError as failure:
                 database.delete(join.id)
                 request.session["flash"] = f"The gateway did not add {peer}: {failure}"
@@ -297,14 +305,18 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
 
     @app.post("/admin/requests/{request_id}/{action}")
     def decide(request: Request, request_id: int, action: str, csrf: str = Form(""),
-               confirm: str = Form("")):
+               confirm: str = Form(""), group: str = Form("")):
         admin = admin_or_none(request)
         if admin is None or not check_csrf(request, csrf):
             return Response("Forbidden", status_code=403)
         join = database.get(request_id)
-        if join is None or action not in {"approve", "deny", "revoke", "link"}:
+        if join is None or action not in {"approve", "deny", "revoke", "link", "group"}:
             return Response("Not found", status_code=404)
         who = admin["name"]
+        group = group.strip().lower()
+        if action in {"approve", "group"} and group and not valid_group(group):
+            request.session["flash"] = BAD_GROUP
+            return RedirectResponse("/admin", status_code=303)
 
         if action == "approve" and join.state == "pending":
             if not join.public_key:
@@ -314,7 +326,7 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
             else:
                 name = peer_name(join.id, join.name)
                 try:
-                    peer = gateway.add(name, join.public_key)
+                    peer = gateway.add(name, join.public_key, group or None)
                 except GatewayError as failure:
                     request.session["flash"] = f"The gateway did not add {name}: {failure}"
                 else:
@@ -331,6 +343,16 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
             request.session["flash"] = (
                 f"New settings link for {join.name} (the old one no longer works): "
                 f"{settings.base_url}/status/{token}")
+        elif action == "group" and join.state == "approved" and join.peer_name:
+            try:
+                gateway.set_group(join.peer_name, group or None)
+            except GatewayError as failure:
+                request.session["flash"] = (
+                    f"The gateway did not change the group of {join.peer_name}: {failure}")
+            else:
+                request.session["flash"] = (
+                    f"{join.name} is now in the group {group}." if group else
+                    f"{join.name} is in no group and can reach no other device.")
         elif action == "revoke" and join.state == "approved" and join.peer_name:
             if confirm != "yes":
                 request.session["flash"] = "Tick the box to confirm removing access."
