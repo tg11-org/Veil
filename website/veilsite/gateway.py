@@ -3,7 +3,7 @@
 The web service has no rights on the gateway itself. It sends one JSON
 command over a Unix socket to veilsite-gateway (see helper/), which accepts
 only status, adding and removing clients whose name starts with "web-", and
-changing groups.
+changing groups and hostnames.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from typing import Any, Optional
 
 PUBLIC_KEY = re.compile(r"^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$")
 GROUP = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}\Z")
+HOSTNAME = re.compile(r"^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?\Z")
 PEER_PREFIX = "web-"
 
 
@@ -31,6 +32,11 @@ def valid_public_key(key: str) -> bool:
 def valid_group(group: str) -> bool:
     """The same rule as in Relay."""
     return bool(GROUP.match(group))
+
+
+def valid_hostname(hostname: str) -> bool:
+    """The same rule as in Relay."""
+    return bool(HOSTNAME.match(hostname))
 
 
 def peer_name(request_id: int, name: str) -> str:
@@ -99,6 +105,9 @@ class Gateway:
 
     def set_group(self, name: str, group: Optional[str]) -> None:
         self._call({"action": "group", "name": name, "group": group})
+
+    def set_hostname(self, name: str, hostname: Optional[str]) -> None:
+        self._call({"action": "hostname", "name": name, "hostname": hostname})
 
     def rename_group(self, group: str, new: str) -> None:
         self._call({"action": "rename-group", "group": group, "new": new})

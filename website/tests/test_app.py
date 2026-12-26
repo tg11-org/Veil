@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from veilsite import app as appmod
-from veilsite.gateway import Gateway, GatewayError, NewPeer, peer_name, valid_group, valid_public_key
+from veilsite.gateway import Gateway, GatewayError, NewPeer, peer_name, valid_group, valid_hostname, valid_public_key
 from veilsite.settings import Settings
 
 KEY = "4PnKGiTZjVg/9s1UbZudrWdVj7aGUO4RYIkp0AgKkzE="
@@ -23,13 +23,15 @@ class FakeGateway:
     def __init__(self):
         self.peers = {}
         self.groups = {}
+        self.hostnames = {}
         self.fail = None
 
     def status(self):
         if self.fail:
             raise GatewayError(self.fail)
         return {"state": "running", "interface": "veilrelay0", "version": "0.2.0",
-                "peers": [{"name": n, "group": self.groups.get(n), "connected": True, "received_bytes": 2048,
+                "peers": [{"name": n, "group": self.groups.get(n),
+                           "hostname": self.hostnames.get(n), "connected": True, "received_bytes": 2048,
                            "sent_bytes": 10, "seconds_since_handshake": 30}
                           for n in self.peers]}
 
@@ -46,6 +48,13 @@ class FakeGateway:
             raise GatewayError(self.fail)
         assert name in self.peers
         self.groups[name] = group
+
+    def set_hostname(self, name, hostname):
+        if self.fail:
+            raise GatewayError(self.fail)
+        if name not in self.peers:
+            raise GatewayError(f"there is no peer {name}")
+        self.hostnames[name] = hostname
 
     def rename_group(self, group, new):
         if self.fail:
@@ -303,6 +312,29 @@ def test_manage_groups(env):
     assert gateway.groups == before
 
 
+def test_device_names(env):
+    client, gateway, _ = env
+    csrf = login(client)
+    gateway.peers["iphone"], gateway.groups["iphone"] = "k", "home"
+
+    def name(hostname, peer="iphone", token=csrf):
+        return client.post("/admin/hostname", follow_redirects=True,
+                           data={"csrf": token, "peer": peer, "hostname": hostname})
+
+    assert "Named iphone phone.veil" in name(" Phone ").text
+    assert gateway.hostnames == {"iphone": "phone"}
+    assert 'name="hostname" value="phone"' in client.get("/admin").text
+    name("mobile.veil")
+    assert gateway.hostnames == {"iphone": "mobile"}
+    for bad in ("a.b", "-a", "a-", "--none", "a b", "a" * 33):
+        assert "A device name is" in name(bad).text, bad
+    assert name("x", token="wrong").status_code == 403
+    assert "no peer other" in name("x", peer="other").text
+    assert gateway.hostnames == {"iphone": "mobile"}
+    assert "Removed the name" in name("").text
+    assert gateway.hostnames == {"iphone": None}
+
+
 def test_gateway_error_is_shown(env):
     client, gateway, _ = env
     csrf = login(client)
@@ -317,6 +349,8 @@ def test_peer_names_and_keys():
     assert len(peer_name(123456, "a" * 80)) <= 32
     assert all(map(valid_group, ("home", "a", "0-b", "a" * 32)))
     assert not any(map(valid_group, ("", "Home", "-a", "a b", "a\n", "é", "a" * 33)))
+    assert all(map(valid_hostname, ("a", "phone", "my-pc", "a" * 32)))
+    assert not any(map(valid_hostname, ("", "Pc", "-a", "a-", "a.b", "a\n", "a" * 33)))
     assert valid_public_key(KEY)
     assert not valid_public_key(KEY[:-1])
     assert not valid_public_key("A" * 42 + "B=")  # last character before = must be valid
@@ -358,6 +392,8 @@ def test_helper_allows_only_known_commands(tmp_path):
 
     for command, expected in (
         ({"action": "group", "name": "iphone", "group": "home"}, "peer group iphone home"),
+        ({"action": "hostname", "name": "iphone", "hostname": "phone"}, "peer hostname iphone phone"),
+        ({"action": "hostname", "name": "iphone", "hostname": None}, "peer hostname iphone --none"),
         ({"action": "rename-group", "group": "home", "new": "gage"}, "group rename home gage"),
         ({"action": "remove-group", "group": "home"}, "group remove home"),
     ):
@@ -367,6 +403,10 @@ def test_helper_allows_only_known_commands(tmp_path):
     for bad in (
         {"action": "group", "name": "--config=/tmp/x", "group": "home"},
         {"action": "group", "name": "iphone\n", "group": "home"},
+        {"action": "hostname", "name": "iphone", "hostname": "--config=/tmp/x"},
+        {"action": "hostname", "name": "iphone", "hostname": "a.b"},
+        {"action": "hostname", "name": "iphone", "hostname": "phone\n"},
+        {"action": "hostname", "name": "--help", "hostname": "phone"},
         {"action": "rename-group", "group": "home"},
         {"action": "rename-group", "group": "home", "new": "--help"},
         {"action": "remove-group"},

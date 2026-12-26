@@ -37,7 +37,8 @@ Exit criteria, all in isolated network namespaces with packet capture on the ext
 ## Phase 3: Management
 
 - [x] Device groups: clients in the same group, such as one person's phone and computer, can reach each other through the gateway, while clients in other groups stay isolated. Groups are set per client in `relay.toml` and on the website's admin page.
-- [ ] Device groups, next steps: reach a group's devices by name through Umbra, and direct paths between devices when both can be reached. The aim is a private network of your own devices on infrastructure you run, instead of a hosted service such as Tailscale.
+- [x] Device names: reach a group's devices by name through Umbra, such as `phone.veil`. Names are set on the website's admin page or with `veilrelay peer hostname`.
+- [ ] Device groups, next step: direct paths between devices when both can be reached. The aim is a private network of your own devices on infrastructure you run, instead of a hosted service such as Tailscale.
 - [ ] Deployment automation
 - [ ] `veilctl service`, `relay test`, health monitoring, and packages for all components
 - [ ] Benchmarks of CPU, memory and throughput

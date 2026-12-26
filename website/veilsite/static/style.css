@@ -103,6 +103,9 @@ tr:last-child td { border-bottom: 0; }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--line); }
 .dot.on { background: var(--ok); }
 .members { margin: 0 0 12px; padding-left: 20px; }
+.members li { margin-bottom: 10px; }
+.name { gap: 6px; margin-top: 4px; }
+.name input { width: 12em; padding: 5px 9px; }
 details { margin-top: 12px; }
 details form { margin-top: 12px; }
 summary { cursor: pointer; color: var(--muted); }

@@ -66,6 +66,20 @@ Cloak also provides these:
 | `down`, `down --restore` | `notes`: a list of messages for people |
 | `leak-test` | `passed`, and `capture` with `tunnel_packets` and `leaks` |
 
+## Device names file
+
+Relay writes this file and Umbra reads it. Neither program starts the other.
+
+```json
+{"contract_version": 1, "groups": [
+  {"networks": ["10.77.0.2/32", "10.77.0.5/32"],
+   "devices": [{"hostname": "phone", "addresses": ["10.77.0.2"]}]}]}
+```
+
+`networks` lists the clients that may look up the group's names, and `devices` the ones that have a name. A name is a single DNS label, unique in its group, and its addresses are inside the group's networks. Groups without a named device can be missing.
+
+The writer replaces the file as a whole, and only when it changes. Then it creates an empty file named `changed` in the same directory, which tells the reader to load the names. The reader deletes `changed` before it reads.
+
 ## Compatibility
 
 Adding a field or a command keeps the version. Readers must ignore fields they do not know. Removing a field, or changing its meaning or type, needs a new `contract_version`. `veilctl` refuses a version it does not know.

@@ -18,7 +18,7 @@ an admin page for the TG11 gateway.
 | Part | Runs as | What it does |
 | --- | --- | --- |
 | `veilsite.service` | `veilsite` | FastAPI app on 127.0.0.1:8796, behind Apache. SQLite in `/var/lib/veilsite`. Hardened, with no rights on the gateway. No access log, because status links carry a secret. |
-| `veilsite-gateway.socket` + `@.service` | root | Takes one JSON command per connection on `/run/veilsite-gateway.sock` (group `veilsite`) and runs `veilrelay`. Accepts only `status`, and `peer add` / `peer remove` for clients named `web-*`, so it can never remove clients added by hand or change their keys. It can change the group of every client. |
+| `veilsite-gateway.socket` + `@.service` | root | Takes one JSON command per connection on `/run/veilsite-gateway.sock` (group `veilsite`) and runs `veilrelay`. Accepts only `status`, and `peer add` / `peer remove` for clients named `web-*`, so it can never remove clients added by hand or change their keys. It can change the group and the hostname of every client. |
 | `deploy/apache/veil.tg11.org.conf` | Apache | TLS with the Cloudflare origin certificate, reverse proxy. Status links are left out of the access log. |
 
 Spam protection on the form: a hidden trap field, a signed time stamp (too
@@ -40,6 +40,14 @@ gateway to each other, but cannot remove a hand-added client.
 If the server uses ufw, add the lines from "Let devices reach each other" in
 Relay's deployment guide once. ufw then follows the groups by itself. Without
 them, a new group has no effect.
+
+## Device names
+
+Under Groups, each device can get a name such as `phone`. The others in its
+group then find it as `phone.veil`. Relay stores the names and Umbra answers
+them; see "Device names" in Umbra's deployment guide for the setup. Update
+Relay and Umbra before this site. `VEILSITE_DEVICE_ZONE` has to match
+`device_names.zone` in `umbra.toml`.
 
 ## Install on tg11
 
