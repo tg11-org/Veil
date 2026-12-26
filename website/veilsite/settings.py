@@ -22,6 +22,8 @@ class Settings:
     # What clients put into their WireGuard app.
     public_endpoint: str = "relay0.tg11.org:51820"
     client_dns: str = "10.77.0.1"
+    # Device names end with this. The same as device_names.zone in umbra.toml.
+    device_zone: str = "veil"
 
     # Sign in with TG11. Only the accounts listed in admin_subs get in.
     oidc_issuer: str = "https://accounts.tg11.org"
@@ -48,6 +50,7 @@ class Settings:
             gateway_socket=env.get("VEILSITE_GATEWAY_SOCKET", defaults.gateway_socket),
             public_endpoint=env.get("VEILSITE_PUBLIC_ENDPOINT", defaults.public_endpoint),
             client_dns=env.get("VEILSITE_CLIENT_DNS", defaults.client_dns),
+            device_zone=env.get("VEILSITE_DEVICE_ZONE", defaults.device_zone).strip("."),
             oidc_issuer=env.get("VEILSITE_OIDC_ISSUER", defaults.oidc_issuer).rstrip("/"),
             oidc_client_id=env.get("VEILSITE_OIDC_CLIENT_ID", defaults.oidc_client_id),
             oidc_client_secret=env.get("VEILSITE_OIDC_CLIENT_SECRET", ""),

@@ -8,13 +8,15 @@ Reads one JSON command on stdin and writes one JSON answer on stdout:
   {"action": "add", "name": "web-12-dana", "public_key": "...=", "group": "dana"}
   {"action": "group", "name": "web-12-dana", "group": "dana"}
   {"action": "group", "name": "web-12-dana", "group": null}
+  {"action": "hostname", "name": "web-12-dana", "hostname": "phone"}
+  {"action": "hostname", "name": "web-12-dana", "hostname": null}
   {"action": "remove", "name": "web-12-dana"}
   {"action": "rename-group", "group": "dana", "new": "family"}
   {"action": "remove-group", "group": "family"}
 
 It only adds and removes clients whose name starts with "web-", so the website
 can never remove clients that were added by hand, or change their keys. It can
-put every client in a group or take it out. Everything else is refused. Only the standard library is used.
+put every client in a group or take it out, and change its hostname. Everything else is refused. Only the standard library is used.
 """
 
 import json
@@ -28,6 +30,7 @@ NAME = re.compile(r"^web-[0-9]{1,9}(-[a-z0-9]+)*$")
 ANY_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}\Z")
 PUBLIC_KEY = re.compile(r"^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$")
 GROUP = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}\Z")
+HOSTNAME = re.compile(r"^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?\Z")
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"}
 
 
@@ -60,6 +63,13 @@ def command(request):
         if not isinstance(name, str) or not ANY_NAME.match(name):
             raise ValueError("the client name is not allowed")
         return ["peer", "group", name, valid_group(request) or "--none"]
+    if action == "hostname":
+        hostname = request.get("hostname")
+        if not isinstance(name, str) or not ANY_NAME.match(name):
+            raise ValueError("the client name is not allowed")
+        if hostname is not None and not (isinstance(hostname, str) and HOSTNAME.match(hostname)):
+            raise ValueError("the hostname is not allowed")
+        return ["peer", "hostname", name, hostname or "--none"]
     if not isinstance(name, str) or len(name) > 32 or not NAME.match(name):
         raise ValueError("the client name is not allowed")
     if action == "add":

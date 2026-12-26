@@ -69,7 +69,9 @@ for name in Cloak Relay Umbra; do
   path=$(repository "$name")
   docker build -q -f integration-tests/build.Dockerfile --output "$work/bin" "$path" >/dev/null
   mkdir -p "$work/units" "$work/config"
-  cp "$path"/packaging/systemd/*.service "$work/units/"
+  cp "$path"/packaging/systemd/* "$work/units/"
+  mkdir -p "$work/tmpfiles"
+  if [[ -d $path/packaging/tmpfiles ]]; then cp "$path"/packaging/tmpfiles/* "$work/tmpfiles/"; fi
 done
 docker build -q -f integration-tests/build.Dockerfile --output "$work/bin" "$veil" >/dev/null
 cp integration-tests/lab/* "$work/"
@@ -111,14 +113,18 @@ allow_from = ["10.77.0.0/24", "fd77::/64"]
 name = "host.home.arpa"
 type = "A"
 value = "198.18.2.80"
+[device_names]
+file = "/run/veil-names/devices.json"
 END
-gateway systemctl enable -q --now veil-umbra
+gateway systemctl enable -q --now veil-umbra veil-umbra-names.path
 gateway tee /etc/veilrelay/relay.toml >/dev/null <<'END'
 schema_version = 1
 [interface]
 addresses = ["10.77.0.1/24", "fd77::1/64"]
 public_endpoint = "198.18.1.2:51820"
 private_key_file = "/etc/veilrelay/private.key"
+[names]
+file = "/run/veil-names/devices.json"
 END
 gateway veilrelay genkey
 gateway veilrelay doctor
@@ -155,6 +161,22 @@ client veilctl doctor
 [[ $(seen_as host.home.arpa) == 198.18.2.2 ]] || fail "a name does not work"
 client veilctl dns leak-test
 gateway veilctl relay status
+
+step "find another device of the same group by name"
+other=TrMvSoP4jYQlY6RIzBgbssQqY3vxI2Pi+y71lOWWXX0=
+finds() { [[ $(client getent ahostsv4 "$1" | awk 'NR == 1 {print $1}') == "$2" ]]; }
+gateway veilrelay peer add phone --public-key "$other" --group home >/dev/null
+gateway veilrelay peer hostname phone phone
+sleep 3
+finds phone.veil 10.77.0.3 && fail "a device without a group sees names"
+gateway veilrelay peer group laptop home
+retry "the name works" finds phone.veil 10.77.0.3
+# Changes in quick succession, of which none may be lost.
+for name in a b c d mobile; do gateway veilrelay peer hostname phone "$name" >/dev/null; done
+retry "the new name works" finds mobile.veil 10.77.0.3
+finds host.home.arpa 198.18.2.80 || fail "other names stopped working"
+[[ $(gateway stat -c '%U:%G %a' /run/veil-names/devices.json) == "root:veil-umbra 640" ]] ||
+  fail "other users can read the names"
 
 step "disconnect"
 client veilctl disconnect
@@ -213,6 +235,7 @@ retry "the gateway starts" booted gateway
 works() { [[ $(seen_as host.home.arpa) == 198.18.2.2 ]]; }
 retry "the client finds the restarted gateway" works
 gateway systemctl is-active veilrelay veil-umbra
+retry "device names work after a restart" finds mobile.veil 10.77.0.3
 [[ -z $(leaks) ]] || fail "leaked while the gateway restarted: $(leaks | sort | uniq -c | head)"
 
 step "speed and memory"

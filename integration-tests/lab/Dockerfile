@@ -11,6 +11,7 @@ RUN apt-get update \
  && systemctl enable systemd-resolved
 COPY bin/ /usr/bin/
 COPY units/ /etc/systemd/system/
+COPY tmpfiles/ /etc/tmpfiles.d/
 COPY lab-network.service lab-chatter.service /etc/systemd/system/
 COPY init.sh lab-network.sh chatter.py web.py config/full-tunnel.toml /
 RUN useradd --system --no-create-home --shell /usr/sbin/nologin veil-umbra \

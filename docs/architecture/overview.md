@@ -31,7 +31,7 @@ system DNS ---> Umbra -> authoritative servers, or DNS over TLS upstreams
 
 ## Rules between components
 
-- **Dependencies point one way.** `veilctl` calls the components. Components never call `veilctl` or each other.
+- **Dependencies point one way.** `veilctl` calls the components. Components never call `veilctl` or each other. Relay gives Umbra the names of its clients through a [file](../protocols/component-contract.md#device-names-file).
 - **The interface is a process, not a library.** `veilctl` runs a component with `--json` and reads one JSON object. The [component contract](../protocols/component-contract.md) defines it. This keeps each repository independently buildable, and avoids shared crates that would have to be released together.
 - **Each component owns its configuration file.** A Veil profile states what the user expects, and `veilctl doctor` reports differences. `veilctl connect` refuses to connect when there are any. Veil never edits a component's file, so a setting has exactly one place that controls it.
 - **Established implementations do the critical work.** WireGuard encrypts tunnels, Unbound resolves and validates DNS, and nftables enforces network policy. Veil generates and checks their configuration.

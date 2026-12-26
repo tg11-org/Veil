@@ -16,7 +16,8 @@ from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import db as dbmod
-from .gateway import Gateway, GatewayError, peer_name, valid_group, valid_public_key
+from .gateway import (Gateway, GatewayError, peer_name, valid_group, valid_hostname,
+                      valid_public_key)
 from .oidc import Client as OidcClient
 from .oidc import SignInError
 from .settings import Settings
@@ -25,6 +26,8 @@ HERE = Path(__file__).parent
 DEVICES = ["iPhone or iPad", "Android", "macOS", "Windows", "Linux", "Other"]
 BAD_GROUP = ("A group name is 1 to 32 lowercase letters, digits or hyphens, and cannot start "
              "with a hyphen.")
+BAD_HOSTNAME = ("A device name is 1 to 32 lowercase letters, digits or hyphens, and cannot start or "
+                "end with a hyphen.")
 EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]+\.[^@\s]{2,}$")
 
 SECURITY_HEADERS = {
@@ -259,7 +262,9 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
         groups = members(gateway_status or {})
         return page(request, "admin.html", admin=admin, csrf=request.session.get("csrf"),
                     gateway=gateway_status, gateway_error=gateway_error, joins=joins,
-                    by_peer=by_peer, groups=groups, devices=DEVICES)
+                    by_peer=by_peer, groups=groups, devices=DEVICES,
+                    hostnames={p["name"]: p.get("hostname") or ""
+                               for p in (gateway_status or {}).get("peers", [])})
 
     def members(status: dict[str, Any]) -> dict[str, list[str]]:
         """The clients of each group. Only the gateway stores groups, so a
@@ -317,6 +322,29 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
         if action == "remove":
             return f"Took {names} out of the group {group}."
         return f"{'Created' if action == 'create' else 'Changed'} the group {group}: added {names}."
+
+    @app.post("/admin/hostname")
+    def set_hostname(request: Request, csrf: str = Form(""), peer: str = Form(""),
+                     hostname: str = Form("")):
+        """Name a device for the others in its group. An empty name removes it."""
+        admin = admin_or_none(request)
+        if admin is None or not check_csrf(request, csrf):
+            return Response("Forbidden", status_code=403)
+        zone = settings.device_zone
+        # People may type the whole name.
+        hostname = hostname.strip().lower().removesuffix(f".{zone}")
+        if hostname and not valid_hostname(hostname):
+            request.session["flash"] = BAD_HOSTNAME
+        else:
+            try:
+                gateway.set_hostname(peer, hostname or None)
+            except GatewayError as failure:
+                request.session["flash"] = f"The gateway did not finish the change: {failure}"
+            else:
+                request.session["flash"] = (
+                    f"Named {peer} {hostname}.{zone}. It works in a few seconds." if hostname
+                    else f"Removed the name of {peer}.")
+        return RedirectResponse("/admin", status_code=303)
 
     @app.post("/admin/devices")
     def add_device(request: Request, csrf: str = Form(""), name: str = Form(""),
