@@ -37,8 +37,9 @@ The site can change the group of every client, also of those added by hand.
 Whoever controls the admin page can therefore connect any devices on the
 gateway to each other, but cannot remove a hand-added client.
 
-If the server uses ufw, allow forwarding between clients once, as Relay's
-deployment guide describes. Otherwise a new group has no effect.
+If the server uses ufw, add the lines from "Let devices reach each other" in
+Relay's deployment guide once. ufw then follows the groups by itself. Without
+them, a new group has no effect.
 
 ## Install on tg11
 
