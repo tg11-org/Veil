@@ -109,5 +109,5 @@ blockquote { margin: 8px 0; padding: 4px 12px; border-left: 3px solid var(--line
 .foot { border-top: 1px solid var(--line); padding-top: 16px; padding-bottom: 32px; color: var(--muted); font-size: 14px; }
 @media (max-width: 560px) {
   .hero h1 { font-size: 32px; }
-  th:nth-child(3), td:nth-child(3), th:nth-child(4), td:nth-child(4) { display: none; }
+  th:nth-child(4), td:nth-child(4), th:nth-child(5), td:nth-child(5) { display: none; }
 }

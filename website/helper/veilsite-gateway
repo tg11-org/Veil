@@ -5,9 +5,12 @@ Reads one JSON command on stdin and writes one JSON answer on stdout:
 
   {"action": "status"}
   {"action": "add", "name": "web-12-dana", "public_key": "...="}
+  {"action": "add", "name": "web-12-dana", "public_key": "...=", "group": "dana"}
+  {"action": "group", "name": "web-12-dana", "group": "dana"}
+  {"action": "group", "name": "web-12-dana", "group": null}
   {"action": "remove", "name": "web-12-dana"}
 
-It only adds and removes clients whose name starts with "web-", so the
+It only adds, regroups and removes clients whose name starts with "web-", so the
 website can never change clients that were added by hand. Everything else
 is refused. Only the standard library is used.
 """
@@ -20,6 +23,7 @@ import sys
 VEILRELAY = "/usr/bin/veilrelay"
 NAME = re.compile(r"^web-[0-9]{1,9}(-[a-z0-9]+)*$")
 PUBLIC_KEY = re.compile(r"^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$")
+GROUP = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}\Z")
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"}
 
 
@@ -27,6 +31,13 @@ def answer(ok, data=None, error=None):
     sys.stdout.write(json.dumps({"ok": ok, "data": data, "error": error}) + "\n")
     sys.stdout.flush()
     return 0 if ok else 1
+
+
+def valid_group(request):
+    group = request.get("group")
+    if group is not None and not (isinstance(group, str) and GROUP.match(group)):
+        raise ValueError("the group name is not allowed")
+    return group
 
 
 def command(request):
@@ -40,7 +51,10 @@ def command(request):
         key = request.get("public_key")
         if not isinstance(key, str) or not PUBLIC_KEY.match(key):
             raise ValueError("the public key is not valid")
-        return ["peer", "add", name, "--public-key", key]
+        group = valid_group(request)
+        return ["peer", "add", name, "--public-key", key, *(["--group", group] if group else [])]
+    if action == "group":
+        return ["peer", "group", name, valid_group(request) or "--none"]
     if action == "remove":
         return ["peer", "remove", name]
     raise ValueError("unknown action")

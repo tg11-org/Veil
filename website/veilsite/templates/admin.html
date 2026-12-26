@@ -19,22 +19,25 @@
       <div><dt>Clients</dt><dd>{{ gateway.peers | length }} ({{ gateway.peers | selectattr("connected") | list | length }} connected)</dd></div>
     </dl>
     <table>
-      <thead><tr><th>Client</th><th>Last seen</th><th>Received</th><th>Sent</th><th>Request</th></tr></thead>
+      <thead><tr><th>Client</th><th>Group</th><th>Last seen</th><th>Received</th><th>Sent</th><th>Request</th></tr></thead>
       <tbody>
       {% for p in gateway.peers %}
         <tr>
           <td><span class="dot {{ 'on' if p.connected else '' }}"></span> <span class="mono">{{ p.name }}</span></td>
+          <td>{% if p.group %}{{ p.group }}{% else %}<span class="muted">none</span>{% endif %}</td>
           <td>{{ p.seconds_since_handshake | ago }}</td>
           <td>{{ p.received_bytes | size }}</td>
           <td>{{ p.sent_bytes | size }}</td>
           <td>{% set j = by_peer.get(p.name) %}{% if j %}{{ j.name }} · {{ j.address }}{% else %}<span class="muted">added by hand</span>{% endif %}</td>
         </tr>
       {% else %}
-        <tr><td colspan="5" class="muted">No clients.</td></tr>
+        <tr><td colspan="6" class="muted">No clients.</td></tr>
       {% endfor %}
       </tbody>
     </table>
+    <p class="muted small">Devices in the same group can reach each other at their tunnel addresses. A device without a group can reach no other device.</p>
   {% endif %}
+  <datalist id="groups">{% for g in groups %}<option value="{{ g }}"></option>{% endfor %}</datalist>
 </section>
 
 <section>
@@ -47,6 +50,7 @@
       <select name="device" required>{% for d in devices %}<option>{{ d }}</option>{% endfor %}</select>
     </label>
     <label>WireGuard public key <input name="public_key" maxlength="44" required spellcheck="false" autocomplete="off" class="mono" placeholder="44 characters ending in ="></label>
+    <label>Group (optional) <input name="group" maxlength="32" list="groups" spellcheck="false" autocomplete="off" autocapitalize="none" placeholder="e.g. sam"> <small>Devices in the same group can reach each other. Leave empty to keep this one apart.</small></label>
     <button class="button" type="submit">Add to gateway</button>
   </form>
 </section>
@@ -64,11 +68,14 @@
       <p class="small">Public key: {% if j.public_key %}<span class="mono">{{ j.public_key }}</span>{% else %}<span class="muted">not given yet</span>{% endif %}</p>
       {% if j.state == "pending" %}
         <div class="row">
-          <form method="post" action="/admin/requests/{{ j.id }}/approve"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button" type="submit"{% if not j.public_key %} disabled title="Needs a public key"{% endif %}>Approve and add</button></form>
+          <form class="row" method="post" action="/admin/requests/{{ j.id }}/approve"><input type="hidden" name="csrf" value="{{ csrf }}"><label class="inline">Group <input name="group" maxlength="32" list="groups" spellcheck="false" autocomplete="off" autocapitalize="none" placeholder="optional"></label> <button class="button" type="submit"{% if not j.public_key %} disabled title="Needs a public key"{% endif %}>Approve and add</button></form>
           <form method="post" action="/admin/requests/{{ j.id }}/deny"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button ghost" type="submit">Deny</button></form>
         </div>
       {% elif j.state == "approved" %}
         <p class="small">Client <span class="mono">{{ j.peer_name }}</span> at {{ j.address }}, approved by {{ j.decided_by }} on {{ j.decided_at[:10] }}.</p>
+        {% set p = peers.get(j.peer_name) %}{% if p %}
+        <form class="row" method="post" action="/admin/requests/{{ j.id }}/group"><input type="hidden" name="csrf" value="{{ csrf }}"><label class="inline">Group <input name="group" maxlength="32" list="groups" spellcheck="false" autocomplete="off" autocapitalize="none" value="{{ p.group or '' }}" placeholder="none"></label> <button class="button ghost" type="submit">Save group</button></form>
+        {% endif %}
         <form method="post" action="/admin/requests/{{ j.id }}/link"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="link" type="submit">Make a new settings link</button></form>
         <form class="row" method="post" action="/admin/requests/{{ j.id }}/revoke"><input type="hidden" name="csrf" value="{{ csrf }}"><label class="inline"><input type="checkbox" name="confirm" value="yes" required> Confirm</label> <button class="button danger" type="submit">Remove access</button></form>
       {% else %}

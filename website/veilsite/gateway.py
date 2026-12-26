@@ -2,7 +2,8 @@
 
 The web service has no rights on the gateway itself. It sends one JSON
 command over a Unix socket to veilsite-gateway (see helper/), which accepts
-only status, and adding or removing clients whose name starts with "web-".
+only status, and adding, regrouping or removing clients whose name starts
+with "web-".
 """
 
 from __future__ import annotations
@@ -12,9 +13,10 @@ import re
 import socket
 import unicodedata
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Optional
 
 PUBLIC_KEY = re.compile(r"^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$")
+GROUP = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}\Z")
 PEER_PREFIX = "web-"
 
 
@@ -24,6 +26,11 @@ class GatewayError(Exception):
 
 def valid_public_key(key: str) -> bool:
     return bool(PUBLIC_KEY.match(key))
+
+
+def valid_group(group: str) -> bool:
+    """The same rule as in Relay."""
+    return bool(GROUP.match(group))
 
 
 def peer_name(request_id: int, name: str) -> str:
@@ -70,8 +77,11 @@ class Gateway:
     def status(self) -> dict[str, Any]:
         return self._call({"action": "status"})
 
-    def add(self, name: str, public_key: str) -> NewPeer:
-        data = self._call({"action": "add", "name": name, "public_key": public_key})
+    def add(self, name: str, public_key: str, group: Optional[str] = None) -> NewPeer:
+        command = {"action": "add", "name": name, "public_key": public_key}
+        if group:
+            command["group"] = group
+        data = self._call(command)
         addresses = [str(a) for a in data.get("addresses", [])]
         ipv4 = [a for a in addresses if ":" not in a]
         match = re.search(
@@ -86,6 +96,9 @@ class Gateway:
             address=", ".join(ipv4 + [a for a in addresses if a not in ipv4]),
             gateway_public_key=match.group(1),
         )
+
+    def set_group(self, name: str, group: Optional[str]) -> None:
+        self._call({"action": "group", "name": name, "group": group})
 
     def remove(self, name: str) -> None:
         self._call({"action": "remove", "name": name})
