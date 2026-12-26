@@ -256,12 +256,67 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
             gateway_status, gateway_error = None, str(failure)
         joins = database.all()
         by_peer = {join.peer_name: join for join in joins if join.peer_name}
-        # The gateway's configuration is the only place that stores groups.
-        peers = {peer["name"]: peer for peer in (gateway_status or {}).get("peers", [])}
-        groups = sorted({peer["group"] for peer in peers.values() if peer.get("group")})
+        groups = members(gateway_status or {})
         return page(request, "admin.html", admin=admin, csrf=request.session.get("csrf"),
                     gateway=gateway_status, gateway_error=gateway_error, joins=joins,
-                    by_peer=by_peer, peers=peers, groups=groups, devices=DEVICES)
+                    by_peer=by_peer, groups=groups, devices=DEVICES)
+
+    def members(status: dict[str, Any]) -> dict[str, list[str]]:
+        """The clients of each group. Only the gateway stores groups, so a
+        group exists as long as it has a client."""
+        groups: dict[str, list[str]] = {}
+        for peer in status.get("peers", []):
+            if peer.get("group"):
+                groups.setdefault(peer["group"], []).append(peer["name"])
+        return dict(sorted(groups.items()))
+
+    @app.post("/admin/groups/{action}")
+    def change_group(request: Request, action: str, csrf: str = Form(""),
+                     group: str = Form(""), new: str = Form(""), confirm: str = Form(""),
+                     peer: list[str] = Form([])):
+        admin = admin_or_none(request)
+        if admin is None or not check_csrf(request, csrf):
+            return Response("Forbidden", status_code=403)
+        if action not in {"create", "add", "remove", "rename", "delete"}:
+            return Response("Not found", status_code=404)
+        group, new = group.strip().lower(), new.strip().lower()
+        try:
+            message = apply_group_change(action, group, new, peer, confirm == "yes")
+        except GatewayError as failure:
+            message = f"The gateway did not finish the change: {failure}"
+        request.session["flash"] = message
+        return RedirectResponse("/admin", status_code=303)
+
+    def apply_group_change(action: str, group: str, new: str, peers: list[str],
+                           confirmed: bool) -> str:
+        """Returns what to tell the admin."""
+        if not valid_group(group) or (action == "rename" and not valid_group(new)):
+            return BAD_GROUP
+        if action == "rename":
+            gateway.rename_group(group, new)
+            return f"Renamed the group {group} to {new}."
+        if action == "delete":
+            if not confirmed:
+                return "Tick the box to confirm deleting the group."
+            gateway.remove_group(group)
+            return (f"Deleted the group {group}. Its devices are still on the gateway, but can "
+                    "no longer reach each other.")
+        if not peers:
+            return "Choose at least one device."
+        # The page can be old, so compare with the groups of this moment.
+        groups = members(gateway.status())
+        if action == "create" and group in groups:
+            return f"There is already a group {group}. Add the devices to it instead."
+        if action == "add" and group not in groups:
+            return f"There is no group {group} any more."
+        if action == "remove" and not set(peers) <= set(groups.get(group, [])):
+            return f"That device is not in the group {group} any more."
+        for name in peers:
+            gateway.set_group(name, None if action == "remove" else group)
+        names = ", ".join(peers)
+        if action == "remove":
+            return f"Took {names} out of the group {group}."
+        return f"{'Created' if action == 'create' else 'Changed'} the group {group}: added {names}."
 
     @app.post("/admin/devices")
     def add_device(request: Request, csrf: str = Form(""), name: str = Form(""),
@@ -310,11 +365,11 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
         if admin is None or not check_csrf(request, csrf):
             return Response("Forbidden", status_code=403)
         join = database.get(request_id)
-        if join is None or action not in {"approve", "deny", "revoke", "link", "group"}:
+        if join is None or action not in {"approve", "deny", "revoke", "link"}:
             return Response("Not found", status_code=404)
         who = admin["name"]
         group = group.strip().lower()
-        if action in {"approve", "group"} and group and not valid_group(group):
+        if action == "approve" and group and not valid_group(group):
             request.session["flash"] = BAD_GROUP
             return RedirectResponse("/admin", status_code=303)
 
@@ -343,16 +398,6 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
             request.session["flash"] = (
                 f"New settings link for {join.name} (the old one no longer works): "
                 f"{settings.base_url}/status/{token}")
-        elif action == "group" and join.state == "approved" and join.peer_name:
-            try:
-                gateway.set_group(join.peer_name, group or None)
-            except GatewayError as failure:
-                request.session["flash"] = (
-                    f"The gateway did not change the group of {join.peer_name}: {failure}")
-            else:
-                request.session["flash"] = (
-                    f"{join.name} is now in the group {group}." if group else
-                    f"{join.name} is in no group and can reach no other device.")
         elif action == "revoke" and join.state == "approved" and join.peer_name:
             if confirm != "yes":
                 request.session["flash"] = "Tick the box to confirm removing access."

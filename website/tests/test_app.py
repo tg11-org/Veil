@@ -47,6 +47,18 @@ class FakeGateway:
         assert name in self.peers
         self.groups[name] = group
 
+    def rename_group(self, group, new):
+        if self.fail:
+            raise GatewayError(self.fail)
+        if new in self.groups.values():
+            raise GatewayError(f"there is already a group named {new}")
+        self.groups = {n: new if g == group else g for n, g in self.groups.items()}
+
+    def remove_group(self, group):
+        if self.fail:
+            raise GatewayError(self.fail)
+        self.groups = {n: None if g == group else g for n, g in self.groups.items()}
+
     def remove(self, name):
         self.peers.pop(name)
 
@@ -239,21 +251,56 @@ def test_groups(env):
     assert '<option value="home">' in page
     assert "home" not in client.get(link).text
 
-    assert "now in the group home" in post("/admin/requests/2/group", group="home")
-    assert gateway.groups["web-2-dana"] == "home"
-    assert "A group name is" in post("/admin/requests/2/group", group="-x")
-    assert gateway.groups["web-2-dana"] == "home"
-    assert "in no group" in post("/admin/requests/2/group", group="")
-    assert gateway.groups["web-2-dana"] is None
 
-    r = client.post("/admin/requests/2/group", data={"csrf": "wrong", "group": "home"})
-    assert r.status_code == 403 and gateway.groups["web-2-dana"] is None
+def test_manage_groups(env):
+    client, gateway, _ = env
+    csrf = login(client)
 
-    # Without the current group, an empty box could clear it by accident.
-    assert "Save group" in client.get("/admin").text
+    def post(action, **data):
+        return client.post(f"/admin/groups/{action}", data={"csrf": csrf, **data},
+                           follow_redirects=True).text
+
+    assert "Groups</h2>" in client.get("/admin").text
+    for name in ("iphone", "web-1-pc", "web-2-mom"):
+        gateway.peers[name], gateway.groups[name] = "k", None
+
+    assert "Choose at least one device" in post("create", group="home")
+    assert "A group name is" in post("create", group="--none", peer="iphone")
+    assert set(gateway.groups.values()) == {None}
+    assert "Created the group home" in post("create", group=" Home ", peer=["iphone", "web-1-pc"])
+    assert gateway.groups == {"iphone": "home", "web-1-pc": "home", "web-2-mom": None}
+    assert "already a group home" in post("create", group="home", peer="web-2-mom")
+    assert "no group other" in post("add", group="other", peer="web-2-mom")
+    assert gateway.groups["web-2-mom"] is None
+
+    post("add", group="home", peer="web-2-mom")
+    assert gateway.groups["web-2-mom"] == "home"
+    assert "Took web-2-mom out" in post("remove", group="home", peer="web-2-mom")
+    assert gateway.groups["web-2-mom"] is None
+    post("create", group="mom", peer="web-2-mom")
+    assert "not in the group home any more" in post("remove", group="home", peer="web-2-mom")
+    assert gateway.groups["web-2-mom"] == "mom"
+
+    assert "A group name is" in post("rename", group="home", new="not ok")
+    assert "already a group" in post("rename", group="home", new="mom")
+    assert "Renamed" in post("rename", group="home", new="gage")
+    assert gateway.groups == {"iphone": "gage", "web-1-pc": "gage", "web-2-mom": "mom"}
+    assert "Tick the box" in post("delete", group="gage")
+    assert gateway.groups["iphone"] == "gage"
+    assert "Deleted" in post("delete", group="gage", confirm="yes")
+    assert gateway.groups == {"iphone": None, "web-1-pc": None, "web-2-mom": "mom"}
+    assert len(gateway.peers) == 3
+
+    before = dict(gateway.groups)
+    for action in ("create", "add", "remove", "rename", "delete"):
+        r = client.post(f"/admin/groups/{action}", data={
+            "csrf": "wrong", "group": "mom", "new": "x", "peer": "web-2-mom", "confirm": "yes"})
+        assert r.status_code == 403
+    assert client.post("/admin/groups/other", data={"csrf": csrf}).status_code == 404
     gateway.fail = "down"
-    assert "did not change the group" in post("/admin/requests/2/group", group="home")
-    assert "Save group" not in client.get("/admin").text
+    assert "did not finish the change: down" in post("delete", group="mom", confirm="yes")
+    assert "Groups</h2>" not in client.get("/admin").text
+    assert gateway.groups == before
 
 
 def test_gateway_error_is_shown(env):
@@ -309,10 +356,24 @@ def test_helper_allows_only_known_commands(tmp_path):
         reply, args = run_helper({"action": "group", "name": "web-3-dana", "group": group}, tmp_path)
         assert reply["ok"] and args == f"--json peer group web-3-dana {option}"
 
+    for command, expected in (
+        ({"action": "group", "name": "iphone", "group": "home"}, "peer group iphone home"),
+        ({"action": "rename-group", "group": "home", "new": "gage"}, "group rename home gage"),
+        ({"action": "remove-group", "group": "home"}, "group remove home"),
+    ):
+        reply, args = run_helper(command, tmp_path)
+        assert reply["ok"] and args == f"--json {expected}"
+
     for bad in (
+        {"action": "group", "name": "--config=/tmp/x", "group": "home"},
+        {"action": "group", "name": "iphone\n", "group": "home"},
+        {"action": "rename-group", "group": "home"},
+        {"action": "rename-group", "group": "home", "new": "--help"},
+        {"action": "remove-group"},
+        {"action": "remove-group", "group": "-x"},
+        {"action": "add", "name": "iphone", "public_key": KEY},
         {**add, "group": "--config=/tmp/x"},
         {**add, "group": ["home"]},
-        {"action": "group", "name": "iphone", "group": "home"},
         {"action": "group", "name": "web-3-dana", "group": "home\n"},
         {"action": "group", "name": "web-3-dana", "group": ""},
         {"action": "remove", "name": "iphone"},

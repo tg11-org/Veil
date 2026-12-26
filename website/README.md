@@ -10,15 +10,15 @@ an admin page for the TG11 gateway.
 - **Admin** (`/admin`): sign in with TG11 Accounts. Only the account ids in
   `VEILSITE_ADMIN_SUBS` get in. It shows the gateway's state and clients from
   `veilrelay status`, lists requests to approve or deny, can add a device
-  directly from a public key, puts devices in groups, makes a new settings
-  link, and removes access.
+  directly from a public key, creates and manages groups of devices, makes a
+  new settings link, and removes access.
 
 ## How it is put together
 
 | Part | Runs as | What it does |
 | --- | --- | --- |
 | `veilsite.service` | `veilsite` | FastAPI app on 127.0.0.1:8796, behind Apache. SQLite in `/var/lib/veilsite`. Hardened, with no rights on the gateway. No access log, because status links carry a secret. |
-| `veilsite-gateway.socket` + `@.service` | root | Takes one JSON command per connection on `/run/veilsite-gateway.sock` (group `veilsite`) and runs `veilrelay`. Accepts only `status`, and `peer add` / `peer group` / `peer remove` for clients named `web-*`, so it can never change clients added by hand. |
+| `veilsite-gateway.socket` + `@.service` | root | Takes one JSON command per connection on `/run/veilsite-gateway.sock` (group `veilsite`) and runs `veilrelay`. Accepts only `status`, and `peer add` / `peer remove` for clients named `web-*`, so it can never remove clients added by hand or change their keys. It can change the group of every client. |
 | `deploy/apache/veil.tg11.org.conf` | Apache | TLS with the Cloudflare origin certificate, reverse proxy. Status links are left out of the access log. |
 
 Spam protection on the form: a hidden trap field, a signed time stamp (too
@@ -29,13 +29,16 @@ open request per email address, and at most 50 open requests.
 ## Groups
 
 Devices in the same group can reach each other; see Relay's deployment guide.
-Relay stores the groups, and this site only shows and sets them. Only the
-admin sees them. This needs a Relay with `veilrelay peer group`, so update
-Relay before this site.
+Relay stores the groups, and this site only shows and changes them. A group
+exists as long as it has a device. Only the admin sees groups. This needs a
+Relay with `veilrelay group`, so update Relay before this site.
 
-Clients added by hand are shown with their group, but the site cannot change
-it. Use `veilrelay peer group NAME GROUP` on the server. The site can put its
-own clients in the same group, and those can then reach the hand-added ones.
+The site can change the group of every client, also of those added by hand.
+Whoever controls the admin page can therefore connect any devices on the
+gateway to each other, but cannot remove a hand-added client.
+
+If the server uses ufw, allow forwarding between clients once, as Relay's
+deployment guide describes. Otherwise a new group has no effect.
 
 ## Install on tg11
 

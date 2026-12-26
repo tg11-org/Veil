@@ -2,8 +2,8 @@
 
 The web service has no rights on the gateway itself. It sends one JSON
 command over a Unix socket to veilsite-gateway (see helper/), which accepts
-only status, and adding, regrouping or removing clients whose name starts
-with "web-".
+only status, adding and removing clients whose name starts with "web-", and
+changing groups.
 """
 
 from __future__ import annotations
@@ -99,6 +99,12 @@ class Gateway:
 
     def set_group(self, name: str, group: Optional[str]) -> None:
         self._call({"action": "group", "name": name, "group": group})
+
+    def rename_group(self, group: str, new: str) -> None:
+        self._call({"action": "rename-group", "group": group, "new": new})
+
+    def remove_group(self, group: str) -> None:
+        self._call({"action": "remove-group", "group": group})
 
     def remove(self, name: str) -> None:
         self._call({"action": "remove", "name": name})

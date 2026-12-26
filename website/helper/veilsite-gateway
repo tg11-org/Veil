@@ -9,10 +9,12 @@ Reads one JSON command on stdin and writes one JSON answer on stdout:
   {"action": "group", "name": "web-12-dana", "group": "dana"}
   {"action": "group", "name": "web-12-dana", "group": null}
   {"action": "remove", "name": "web-12-dana"}
+  {"action": "rename-group", "group": "dana", "new": "family"}
+  {"action": "remove-group", "group": "family"}
 
-It only adds, regroups and removes clients whose name starts with "web-", so the
-website can never change clients that were added by hand. Everything else
-is refused. Only the standard library is used.
+It only adds and removes clients whose name starts with "web-", so the website
+can never remove clients that were added by hand, or change their keys. It can
+put every client in a group or take it out. Everything else is refused. Only the standard library is used.
 """
 
 import json
@@ -22,6 +24,8 @@ import sys
 
 VEILRELAY = "/usr/bin/veilrelay"
 NAME = re.compile(r"^web-[0-9]{1,9}(-[a-z0-9]+)*$")
+# Also clients added by hand. Cannot start with "-", so it is never an option.
+ANY_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}\Z")
 PUBLIC_KEY = re.compile(r"^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$")
 GROUP = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}\Z")
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"}
@@ -33,8 +37,10 @@ def answer(ok, data=None, error=None):
     return 0 if ok else 1
 
 
-def valid_group(request):
-    group = request.get("group")
+def valid_group(request, field="group", required=False):
+    group = request.get(field)
+    if required and group is None:
+        raise ValueError("the group name is missing")
     if group is not None and not (isinstance(group, str) and GROUP.match(group)):
         raise ValueError("the group name is not allowed")
     return group
@@ -44,7 +50,16 @@ def command(request):
     action = request.get("action")
     if action == "status":
         return ["status"]
+    if action == "rename-group":
+        return ["group", "rename", valid_group(request, required=True),
+                valid_group(request, "new", required=True)]
+    if action == "remove-group":
+        return ["group", "remove", valid_group(request, required=True)]
     name = request.get("name")
+    if action == "group":
+        if not isinstance(name, str) or not ANY_NAME.match(name):
+            raise ValueError("the client name is not allowed")
+        return ["peer", "group", name, valid_group(request) or "--none"]
     if not isinstance(name, str) or len(name) > 32 or not NAME.match(name):
         raise ValueError("the client name is not allowed")
     if action == "add":
@@ -53,8 +68,6 @@ def command(request):
             raise ValueError("the public key is not valid")
         group = valid_group(request)
         return ["peer", "add", name, "--public-key", key, *(["--group", group] if group else [])]
-    if action == "group":
-        return ["peer", "group", name, valid_group(request) or "--none"]
     if action == "remove":
         return ["peer", "remove", name]
     raise ValueError("unknown action")

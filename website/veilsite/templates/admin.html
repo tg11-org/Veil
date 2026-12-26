@@ -35,10 +35,50 @@
       {% endfor %}
       </tbody>
     </table>
-    <p class="muted small">Devices in the same group can reach each other at their tunnel addresses. A device without a group can reach no other device.</p>
   {% endif %}
   <datalist id="groups">{% for g in groups %}<option value="{{ g }}"></option>{% endfor %}</datalist>
 </section>
+
+{% if not gateway_error %}
+{% macro label(p) %}{% set j = by_peer.get(p) %}{{ j.name ~ " (" ~ p ~ ")" if j else p }}{% endmacro %}
+<section>
+  <h2>Groups</h2>
+  <p class="muted small">Devices in the same group can reach each other at their tunnel addresses. A device is in one group at most. Without a group, it can reach no other device.</p>
+  {% for g, names in groups.items() %}
+    <article class="card request">
+      <h3>{{ g }} <span class="muted small">{{ names | length }} device{{ "s" if names | length != 1 }}</span></h3>
+      <ul class="members">
+      {% for n in names %}
+        <li><form class="row" method="post" action="/admin/groups/remove"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="group" value="{{ g }}"><input type="hidden" name="peer" value="{{ n }}"><span>{{ label(n) }}</span> <button class="link small" type="submit" aria-label="Take {{ n }} out of {{ g }}">Take out</button></form></li>
+      {% endfor %}
+      </ul>
+      {% if gateway.peers | length > names | length %}
+      <form class="row" method="post" action="/admin/groups/add"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="group" value="{{ g }}">
+        <label class="inline">Device <select name="peer" required><option value="">Choose…</option>{% for p in gateway.peers if p.name not in names %}<option value="{{ p.name }}">{{ label(p.name) }}{% if p.group %}, moves from {{ p.group }}{% endif %}</option>{% endfor %}</select></label>
+        <button class="button ghost" type="submit">Add</button></form>
+      {% endif %}
+      <details>
+        <summary class="small">Rename or delete</summary>
+        <form class="row" method="post" action="/admin/groups/rename"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="group" value="{{ g }}"><label class="inline">Name <input name="new" maxlength="32" required spellcheck="false" autocomplete="off" autocapitalize="none"></label> <button class="button ghost" type="submit">Rename</button></form>
+        <form class="row" method="post" action="/admin/groups/delete"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="group" value="{{ g }}"><label class="inline"><input type="checkbox" name="confirm" value="yes" required> Confirm</label> <button class="button danger" type="submit">Delete group</button></form>
+      </details>
+    </article>
+  {% else %}
+    <p class="muted">No groups yet.</p>
+  {% endfor %}
+  {% if gateway.peers %}
+  <form class="card" method="post" action="/admin/groups/create">
+    <h3>New group</h3>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Name <input name="group" maxlength="32" required spellcheck="false" autocomplete="off" autocapitalize="none" placeholder="e.g. family"> <small>Lowercase letters, digits and hyphens.</small></label>
+    <fieldset><legend>Devices</legend>
+      {% for p in gateway.peers %}<label class="inline"><input type="checkbox" name="peer" value="{{ p.name }}"> {{ label(p.name) }}{% if p.group %} <span class="muted">moves from {{ p.group }}</span>{% endif %}</label>{% endfor %}
+    </fieldset>
+    <button class="button" type="submit">Create group</button>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
 
 <section>
   <h2>Add a device</h2>
@@ -73,9 +113,6 @@
         </div>
       {% elif j.state == "approved" %}
         <p class="small">Client <span class="mono">{{ j.peer_name }}</span> at {{ j.address }}, approved by {{ j.decided_by }} on {{ j.decided_at[:10] }}.</p>
-        {% set p = peers.get(j.peer_name) %}{% if p %}
-        <form class="row" method="post" action="/admin/requests/{{ j.id }}/group"><input type="hidden" name="csrf" value="{{ csrf }}"><label class="inline">Group <input name="group" maxlength="32" list="groups" spellcheck="false" autocomplete="off" autocapitalize="none" value="{{ p.group or '' }}" placeholder="none"></label> <button class="button ghost" type="submit">Save group</button></form>
-        {% endif %}
         <form method="post" action="/admin/requests/{{ j.id }}/link"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="link" type="submit">Make a new settings link</button></form>
         <form class="row" method="post" action="/admin/requests/{{ j.id }}/revoke"><input type="hidden" name="csrf" value="{{ csrf }}"><label class="inline"><input type="checkbox" name="confirm" value="yes" required> Confirm</label> <button class="button danger" type="submit">Remove access</button></form>
       {% else %}
