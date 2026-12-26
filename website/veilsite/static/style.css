@@ -102,6 +102,12 @@ th { color: var(--muted); font-weight: 600; font-size: 13px; }
 tr:last-child td { border-bottom: 0; }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--line); }
 .dot.on { background: var(--ok); }
+.members { margin: 0 0 12px; padding-left: 20px; }
+details { margin-top: 12px; }
+details form { margin-top: 12px; }
+summary { cursor: pointer; color: var(--muted); }
+fieldset { display: grid; gap: 6px; border: 0; margin: 0; padding: 0; }
+legend { font-weight: 550; font-size: 15px; padding: 0 0 6px; }
 .request { margin-bottom: 12px; }
 .request.denied, .request.revoked { opacity: 0.7; }
 .request p { margin: 6px 0; }
