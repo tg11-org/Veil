@@ -6,6 +6,7 @@
 //! traffic takes the normal way.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{BuildHasher, Hasher, RandomState};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
@@ -69,6 +70,17 @@ pub struct Agent<S> {
     problem: Option<String>,
 }
 
+/// Part of the interval until the next round, between 0.75 and 1.
+///
+/// Two devices that lose each other do so at the same moment, and would then
+/// also try again at the same moments. When both sides of WireGuard start a
+/// handshake at once, each drops the answer of the other, so they would never
+/// connect.
+fn jitter() -> f64 {
+    let random = RandomState::new().build_hasher().finish();
+    0.75 + f64::from((random % 1000) as u32) / 4000.0
+}
+
 fn words(words: &[&str]) -> Vec<String> {
     words.iter().map(ToString::to_string).collect()
 }
@@ -93,7 +105,7 @@ impl<S: System> Agent<S> {
     /// Works until told to stop, and then removes all direct peers.
     pub fn run(&mut self, stop: &Receiver<()>) {
         loop {
-            let due = self.system.now() + self.interval;
+            let due = self.system.now() + self.interval.mul_f64(jitter());
             self.step();
             loop {
                 let switches = self.paths.values().filter_map(|path| path.switch);

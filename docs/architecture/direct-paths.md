@@ -29,6 +29,8 @@ The WireGuard app has a fixed list of peers. One could add the PC as a second pe
 4. **Switching.** When both hear each other, both assign the tunnel address to the direct peer at the same moment. This has to be coordinated: WireGuard drops a packet that comes from a peer that does not own its source address, so one side alone cannot switch.
 5. **Falling back.** Every interval, each side sends a packet. After about three silent intervals, the address goes back to the gateway.
 
+The time between two rounds varies randomly. Otherwise two devices that lose each other would start every new handshake at the same moment, and WireGuard then drops both answers.
+
 Encryption stays WireGuard's, with the keys that the devices already have. Private keys never leave a device.
 
 ## Only the same group
