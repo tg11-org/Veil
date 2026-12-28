@@ -1,6 +1,10 @@
 {% extends "base.html" %}
 {% block title %}Your device · Veil{% endblock %}
+{# No manifest: a home screen icon made here has to open this private link, not
+   the front page, and the link must not end up in a manifest. #}
+{% block webapp %}{% endblock %}
 {% block head %}
+  <script defer data-cfasync="false" src="/static/webapp.js?v={{ version }}"></script>
 {% if join.state == "approved" %}
   {# data-cfasync: Cloudflare must not rewrite these. #}
   <script defer data-cfasync="false" src="/static/vendor/tweetnacl-1.0.3.min.js?v={{ version }}"></script>
@@ -13,6 +17,12 @@
   <h1>Your {{ "request" if join.state == "pending" else "device" }}</h1>
   <p class="muted">{{ join.name }}, {{ join.device }}, {{ join.created_at[:10] }}. Keep this page's address private: anyone with it can see this page{% if join.state == "approved" and not join.peer_name %} and set up a device in your place{% endif %}.</p>
   {% if errors %}<div class="errors" role="alert"><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>{% endif %}
+
+  <div id="in-app" class="notice" hidden>
+    <p><strong>Keep the link to this page.</strong> You opened Veil as an app, which has no address bar. Copy the link and save it somewhere private, such as your password manager.</p>
+    <p class="actions"><button id="copy-link" class="button ghost" type="button">Copy link</button> <a class="button ghost" href="/status/{{ token }}">Refresh</a></p>
+    <p id="link-copied" class="small mono" role="status"></p>
+  </div>
 
   {% if join.state == "pending" %}
     <p class="badge pending">Waiting for review</p>
@@ -34,6 +44,7 @@
       <input type="hidden" name="public_key">
       <button class="button" type="submit">Show my QR code and settings</button>
     </form>
+    <div id="setup-in-app" class="errors" role="alert" hidden><p><strong>Finish this in your browser, not in this app.</strong> Your phone can close the app while you switch to WireGuard, and the secret key would be lost. Copy the link above and open it in Safari or your usual browser, or on a computer.</p></div>
     <div id="setup-failed" class="errors" role="alert" hidden><p>This browser cannot make the key. Turn off private browsing, or open this page in another browser.</p></div>
     <noscript><p class="notice">The QR code needs JavaScript. Turn it on, or use your own key below.</p></noscript>
     <p class="muted small">Your browser makes the secret key for the tunnel. The key is not sent to Veil or stored there. Veil only gets the matching public key, which is not secret.</p>
@@ -60,6 +71,7 @@
     <div id="without-key">
       <p>This device is registered. Its settings are below, without the secret key, because Veil never had it.</p>
       <ul>
+        <li>If you just started the setup in another tab, go back to that tab. Only that tab has the QR code.</li>
         <li>If you used a key from your WireGuard app, fill in the tunnel like this and keep the private key the app made.</li>
         <li>If you closed the page before adding the QR code, ask the person who sent you this link to choose “Set up again”. You then get a new link.</li>
       </ul>

@@ -1,8 +1,10 @@
 {% extends "base.html" %}
 {% block title %}Admin · Veil{% endblock %}
+{% block webapp %}<link rel="manifest" href="/veil-admin.webmanifest">{% endblock %}
 {% block content %}
 <section class="row spread">
   <h1>Admin</h1>
+  <a class="button ghost app-only" href="/admin">Refresh</a>
   <form method="post" action="/admin/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><span class="muted">Signed in as {{ admin.name }}</span> <button class="link" type="submit">Sign out</button></form>
 </section>
 

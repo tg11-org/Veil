@@ -7,6 +7,10 @@
   <meta name="description" content="Veil is an open-source, self-hosted network privacy suite: a DNS resolver you control and a full VPN tunnel with tested leak prevention.">
   <link rel="stylesheet" href="/static/style.css?v={{ version }}">
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/static/icon-180.png?v={{ version }}">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#1a1b20" media="(prefers-color-scheme: dark)">
+  {% block webapp %}<link rel="manifest" href="/veil.webmanifest">{% endblock %}
   {% block head %}{% endblock %}
 </head>
 <body>

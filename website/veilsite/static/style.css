@@ -37,6 +37,8 @@
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
+.button.app-only { display: none; }
+@media (display-mode: standalone) { .button.app-only { display: inline-block; } }
 body { margin: 0; background: var(--bg); color: var(--text); }
 a { color: var(--accent); }
 .wrap { max-width: 860px; margin: 0 auto; padding: 0 20px; }

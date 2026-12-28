@@ -262,7 +262,7 @@ def test_link_never_shows_or_stores_a_private_key(env, tmp_path):
     assert re.search(r'<span id="private-key">\(the key your app made\)</span>', page)
     assert "script-src 'self';" in client.get(url).headers["content-security-policy"]
     scripts = re.findall(r'src="(/static/[^"]+\.js[^"]*)"', page)
-    assert len(scripts) == 3
+    assert len(scripts) == 4
     for script in scripts:
         r = client.get(script)
         assert r.status_code == 200 and r.headers["content-type"].startswith("text/javascript")
@@ -620,3 +620,32 @@ def test_gateway_client_over_socket(tmp_path):
 
     with pytest.raises(GatewayError):
         Gateway(str(tmp_path / "missing.sock"), timeout=1).status()
+
+
+def manifest(client, page):
+    found = re.search(r'<link rel="manifest" href="([^"]+)">', page.text)
+    return client.get(found.group(1)) if found else None
+
+
+def test_home_screen_app(env):
+    client, _, _ = env
+    front = client.get("/")
+    assert "manifest-src 'self'" in front.headers["content-security-policy"]
+    public = manifest(client, front)
+    assert public.headers["content-type"].startswith("application/manifest+json")
+    login(client)
+    admin = manifest(client, client.get("/admin"))
+    assert (public.json()["start_url"], admin.json()["start_url"]) == ("/", "/admin")
+    assert public.json()["id"] != admin.json()["id"]
+    icon = re.search(r'rel="apple-touch-icon" href="([^"]+)"', front.text).group(1)
+    sources = [icon] + [i["src"] for m in (public, admin) for i in m.json()["icons"]]
+    for source in sources:
+        assert client.get(source).headers["content-type"] == "image/png"
+
+
+def test_settings_link_has_no_manifest(env):
+    """A manifest would make its home screen icon open the front page."""
+    client, _, _ = env
+    page = client.get(join(client).headers["location"])
+    assert manifest(client, page) is None
+    assert page.headers["cache-control"] == "no-store"
