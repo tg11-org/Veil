@@ -1,0 +1,49 @@
+#!/bin/bash
+# Saves everything that a new server needs to replace this one: the gateway's
+# key and clients, the DNS settings, and the website's settings and requests.
+# The result contains secrets, so only root can read it.
+set -euo pipefail
+umask 077
+
+target=${VEIL_BACKUP_DIR:-/var/backups/veil}
+keep=${VEIL_BACKUP_KEEP:-30}
+root=${VEIL_BACKUP_ROOT:-/}
+
+install -d -m 0700 "$target"
+work=$(mktemp -d "$target/.new-XXXXXX")
+trap 'rm -rf "$work"' EXIT
+
+cd "$root"
+paths=()
+for path in etc/veilrelay etc/veil-umbra etc/veilsite \
+  etc/ufw/before.rules etc/ufw/before6.rules etc/ufw/user.rules etc/ufw/user6.rules; do
+  [ ! -e "$path" ] || paths+=("$path")
+done
+# Without the gateway's key, every client has to be set up again.
+[ -s etc/veilrelay/private.key ] || { echo "veil-backup: the gateway key is missing" >&2; exit 1; }
+
+# A plain copy of a database in use can be damaged.
+database=var/lib/veilsite/veilsite.sqlite3
+extra=()
+if [ -e "$database" ]; then
+  mkdir -p "$work/$(dirname "$database")"
+  python3 -I - "$database" "$work/$database" <<'PY'
+import sqlite3, sys
+source = sqlite3.connect(sys.argv[1])
+copy = sqlite3.connect(sys.argv[2])
+source.backup(copy)
+if copy.execute("PRAGMA integrity_check").fetchone() != ("ok",):
+    sys.exit("veil-backup: the copy of the website's database is damaged")
+copy.execute("PRAGMA journal_mode=DELETE")
+PY
+  extra=(-C "$work" "$database")
+fi
+
+name="veil-$(date -u +%Y%m%dT%H%M%SZ).tar.gz"
+tar -czf "$work/$name" "${paths[@]}" "${extra[@]}"
+tar -tzf "$work/$name" >/dev/null
+mv "$work/$name" "$target/$name"
+
+# Only the oldest files of this program, and only after a successful backup.
+find "$target" -maxdepth 1 -type f -name 'veil-*.tar.gz' | sort -r | tail -n "+$((keep + 1))" | xargs -r rm --
+echo "saved $target/$name"
