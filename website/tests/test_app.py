@@ -1,6 +1,7 @@
 import json
 import re
 import socket
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -10,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from veilsite import app as appmod
+from veilsite import db as dbmod
 from veilsite.gateway import Gateway, GatewayError, NewPeer, peer_name, valid_group, valid_hostname, valid_public_key
 from veilsite.settings import Settings
 
@@ -102,9 +104,23 @@ def stamp(client):
 
 def join(client, **fields):
     data = {"name": "Dana", "email": "dana@example.com", "device": "Android",
-            "reason": "Travel", "public_key": KEY, "stamp": stamp(client)}
+            "reason": "Travel", "stamp": stamp(client)}
     data.update(fields)
     return client.post("/request", data=data, follow_redirects=False)
+
+
+def set_up(client, url, key=KEY):
+    """What the browser does on the settings link."""
+    return client.post(url + "/key", data={"public_key": key}, follow_redirects=True)
+
+
+def link_in(text):
+    return re.search(r"http://testserver(/status/[A-Za-z0-9_-]+)", text).group(1)
+
+
+def add(client, csrf, **fields):
+    data = {"csrf": csrf, "name": "Phone", "device": "Android", **fields}
+    return client.post("/admin/devices", data=data, follow_redirects=True)
 
 
 def login(client):
@@ -140,9 +156,14 @@ def test_request_flow_and_approval(env):
 
     r = client.post("/admin/requests/1/approve", data={"csrf": csrf}, follow_redirects=False)
     assert r.status_code == 303
-    assert gateway.peers == {"web-1-dana": KEY}
+    assert gateway.peers == {}
+    assert "Not set up yet" in client.get("/admin").text
     page = client.get(status_url).text
-    assert "Approved" in page and GW_KEY in page and "10.77.0.3/32" in page
+    assert 'id="setup"' in page and "/static/setup.js?v=" in page
+
+    page = set_up(client, status_url).text
+    assert gateway.peers == {"web-1-dana": KEY}
+    assert "Approved" in page and GW_KEY in page and f'data-public-key="{KEY}"' in page and "10.77.0.3/32" in page
     assert "relay0.tg11.org:51820" in page and "::/0" in page
 
     r = client.post("/admin/requests/1/revoke", data={"csrf": csrf, "confirm": "yes"})
@@ -152,9 +173,8 @@ def test_request_flow_and_approval(env):
 
 def test_validation_honeypot_and_limits(env):
     client, _, _ = env
-    r = join(client, public_key="not-a-key", email="nope")
-    assert r.status_code == 400
-    assert "not a WireGuard public key" in r.text and "email address" in r.text
+    r = join(client, email="nope")
+    assert r.status_code == 400 and "email address" in r.text
 
     r = join(client, website="spam")
     assert r.status_code == 200 and "Request received" in r.text
@@ -163,22 +183,116 @@ def test_validation_honeypot_and_limits(env):
     assert r.status_code == 400 and "expired" in r.text
 
     assert join(client).status_code == 303
-    r = join(client, email="dana@example.com", public_key=KEY2)
+    r = join(client, email="dana@example.com")
     assert "already waiting" in r.text
-    r = join(client, email="other@example.com")
-    assert "already used" in r.text
-    assert join(client, email="b@example.com", public_key="").status_code == 303
-    assert join(client, email="c@example.com", public_key="").status_code == 303
-    r = join(client, email="d@example.com", public_key="")
+    assert join(client, email="b@example.com").status_code == 303
+    assert join(client, email="c@example.com").status_code == 303
+    r = join(client, email="d@example.com")
     assert "Too many requests" in r.text
 
 
-def test_key_added_later(env):
+def test_setup_link_works_once_and_only_after_approval(env):
+    client, gateway, _ = env
+    url = join(client).headers["location"]
+    assert "Waiting for review" in set_up(client, url).text
+    assert gateway.peers == {}
+    csrf = login(client)
+    client.post("/admin/requests/1/approve", data={"csrf": csrf})
+
+    r = set_up(client, url, "not-a-key")
+    assert r.status_code == 400 and "not a WireGuard public key" in r.text
+    gateway.fail = "secret detail"
+    r = set_up(client, url)
+    assert r.status_code == 400 and "could not add" in r.text and "secret detail" not in r.text
+    gateway.fail = None
+    assert GW_KEY in set_up(client, url).text
+
+    # Whoever finds the link later cannot put their own device in its place.
+    assert KEY2 not in set_up(client, url, KEY2).text
+    assert gateway.peers == {"web-1-dana": KEY}
+
+
+def test_link_never_shows_or_stores_a_private_key(env, tmp_path):
     client, _, _ = env
-    url = join(client, public_key="").headers["location"]
-    assert "cannot be approved until" in client.get(url).text
-    r = client.post(url + "/key", data={"public_key": KEY}, follow_redirects=True)
-    assert "Your public key is saved" in r.text
+    url = link_in(add(client, login(client)).text)
+    page = set_up(client, url).text
+    assert re.search(r'<span id="private-key">\(the key your app made\)</span>', page)
+    assert "script-src 'self';" in client.get(url).headers["content-security-policy"]
+    scripts = re.findall(r'src="(/static/[^"]+\.js[^"]*)"', page)
+    assert len(scripts) == 3
+    for script in scripts:
+        r = client.get(script)
+        assert r.status_code == 200 and r.headers["content-type"].startswith("text/javascript")
+    names = [c[1] for c in sqlite3.connect(tmp_path / "db.sqlite3").execute(
+        "PRAGMA table_info(requests)")]
+    assert not [n for n in names if "private" in n or "secret" in n]
+
+
+def test_access_removed_while_a_device_is_set_up(env):
+    client, gateway, _ = env
+    csrf = login(client)
+    url = link_in(add(client, csrf).text)
+    real = gateway.add
+
+    def slow_add(*args):
+        gateway.add = real
+        client.post("/admin/requests/1/revoke", data={"csrf": csrf, "confirm": "yes"})
+        return real(*args)
+
+    gateway.add = slow_add
+    assert "Access ended" in set_up(client, url).text
+    assert gateway.peers == {}
+
+
+def test_set_up_again(env):
+    client, gateway, _ = env
+    csrf = login(client)
+    url = link_in(add(client, csrf, group="home").text)
+    set_up(client, url)
+    gateway.hostnames["web-1-phone"] = "phone"
+
+    def reset(**data):
+        return client.post("/admin/requests/1/reset", data={"csrf": csrf, **data},
+                           follow_redirects=True).text
+
+    assert "Tick the box" in reset()
+    gateway.fail = "down"
+    assert "did not remove the old device: down" in reset(confirm="yes")
+    gateway.fail = None
+    assert gateway.peers == {"web-1-phone": KEY}
+
+    new = link_in(reset(confirm="yes"))
+    assert gateway.peers == {} and client.get(url).status_code == 404
+    gateway.groups.clear()
+    gateway.hostnames.clear()
+    set_up(client, new, KEY2)
+    assert gateway.peers == {"web-1-phone": KEY2}
+    assert gateway.groups == {"web-1-phone": "home"}
+    assert gateway.hostnames == {"web-1-phone": "phone"}
+
+
+def test_waiting_device_follows_its_group(env):
+    client, gateway, _ = env
+    csrf = login(client)
+    gateway.peers["pc"], gateway.groups["pc"] = "k", "home"
+    url = link_in(add(client, csrf, group="home").text)
+    client.post("/admin/groups/rename", data={"csrf": csrf, "group": "home", "new": "family"})
+    assert "in the group family" in client.get("/admin").text
+    set_up(client, url)
+    assert gateway.groups["web-1-phone"] == "family"
+
+
+def test_old_database_is_upgraded(tmp_path):
+    path = tmp_path / "old.sqlite3"
+    old = dbmod.SCHEMA.replace(",\n    setup_group TEXT,\n    setup_hostname TEXT", "")
+    assert "setup_group" not in old
+    with sqlite3.connect(path) as db:
+        db.executescript(old)
+        db.execute("INSERT INTO requests (created_at, name, email, device, reason, public_key,"
+                   " token_hash, ip) VALUES ('2026', 'Mom', '', 'Android', 'x', ?, 'h', 'admin')",
+                   (KEY,))
+    for _ in range(2):
+        assert dbmod.Database(str(path)).get(1).setup_group is None
 
 
 def test_admin_requires_allowed_account(env):
@@ -252,10 +366,12 @@ def test_groups(env):
     assert gateway.groups == {"web-1-phone": "home"}
 
     # The person who asks to join cannot choose a group.
-    link = join(client, public_key=KEY2, group="home").headers["location"]
+    link = join(client, group="home").headers["location"]
     assert "A group name is" in post("/admin/requests/2/approve", group="--none")
     assert "web-2-dana" not in gateway.peers
-    page = post("/admin/requests/2/approve")
+    post("/admin/requests/2/approve")
+    set_up(client, link, KEY2)
+    page = client.get("/admin").text
     assert gateway.groups["web-2-dana"] is None
     assert '<option value="home">' in page
     assert "home" not in client.get(link).text

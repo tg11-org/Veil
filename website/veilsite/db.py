@@ -27,7 +27,9 @@ CREATE TABLE IF NOT EXISTS requests (
     decided_by TEXT,
     peer_name TEXT UNIQUE,
     address TEXT,
-    gateway_public_key TEXT
+    gateway_public_key TEXT,
+    setup_group TEXT,
+    setup_hostname TEXT
 );
 CREATE INDEX IF NOT EXISTS requests_ip_created ON requests (ip, created_at);
 """
@@ -43,6 +45,10 @@ def token_hash(token: str) -> str:
 
 @dataclass
 class Request:
+    """An approved request without a peer_name waits for its device: the person
+    has to open the settings link, where the browser makes the key. Until then
+    setup_group and setup_hostname hold what the device will get."""
+
     id: int
     created_at: str
     name: str
@@ -57,6 +63,8 @@ class Request:
     peer_name: Optional[str]
     address: Optional[str]
     gateway_public_key: Optional[str]
+    setup_group: Optional[str]
+    setup_hostname: Optional[str]
 
 
 _COLUMNS = ", ".join(Request.__dataclass_fields__)
@@ -67,6 +75,11 @@ class Database:
         self.path = path
         with self._connect() as db:
             db.executescript(SCHEMA)
+            # Databases from before devices were set up on the settings link.
+            present = {row["name"] for row in db.execute("PRAGMA table_info(requests)")}
+            for column in ("setup_group", "setup_hostname"):
+                if column not in present:
+                    db.execute(f"ALTER TABLE requests ADD COLUMN {column} TEXT")
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -145,12 +158,61 @@ class Database:
             ).fetchone()
         return row is not None
 
-    def set_key(self, request_id: int, public_key: str) -> None:
+    def accept(self, request_id: int, *, by: str, group: Optional[str]) -> None:
+        """Approve a request whose device has no key yet."""
         with self._connect() as db:
             db.execute(
-                "UPDATE requests SET public_key = ? WHERE id = ? AND state = 'pending'",
+                "UPDATE requests SET state = 'approved', decided_at = ?, decided_by = ?,"
+                " setup_group = ? WHERE id = ? AND state = 'pending'",
+                (now(), by, group, request_id),
+            )
+
+    def claim(self, request_id: int, public_key: str) -> bool:
+        """Reserve the one setup of an approved request for this key. False if
+        another key was first."""
+        with self._connect() as db:
+            cursor = db.execute(
+                "UPDATE requests SET public_key = ? WHERE id = ? AND state = 'approved'"
+                " AND peer_name IS NULL AND public_key IS NULL",
                 (public_key, request_id),
             )
+            return cursor.rowcount == 1
+
+    def unclaim(self, request_id: int, public_key: str) -> None:
+        with self._connect() as db:
+            db.execute(
+                "UPDATE requests SET public_key = NULL"
+                " WHERE id = ? AND public_key = ? AND peer_name IS NULL",
+                (request_id, public_key),
+            )
+
+    def finish_setup(self, request_id: int, public_key: str, *, peer_name: str, address: str,
+                     gateway_public_key: str) -> bool:
+        """False if the access was removed or reset since the claim."""
+        with self._connect() as db:
+            cursor = db.execute(
+                "UPDATE requests SET peer_name = ?, address = ?, gateway_public_key = ?,"
+                " setup_group = NULL, setup_hostname = NULL"
+                " WHERE id = ? AND state = 'approved' AND public_key = ? AND peer_name IS NULL",
+                (peer_name, address, gateway_public_key, request_id, public_key),
+            )
+            return cursor.rowcount == 1
+
+    def reset_setup(self, request_id: int, *, group: Optional[str],
+                    hostname: Optional[str]) -> None:
+        """Let an approved request set up a device again."""
+        with self._connect() as db:
+            db.execute(
+                "UPDATE requests SET public_key = NULL, peer_name = NULL, address = NULL,"
+                " gateway_public_key = NULL, setup_group = ?, setup_hostname = ?"
+                " WHERE id = ? AND state = 'approved'",
+                (group, hostname, request_id),
+            )
+
+    def change_setup_group(self, group: str, new: Optional[str]) -> None:
+        """Follow a renamed or deleted group."""
+        with self._connect() as db:
+            db.execute("UPDATE requests SET setup_group = ? WHERE setup_group = ?", (new, group))
 
     def approve(self, request_id: int, *, by: str, peer_name: str, address: str,
                 gateway_public_key: str) -> None:

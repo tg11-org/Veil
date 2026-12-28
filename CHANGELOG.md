@@ -12,6 +12,7 @@ This project follows [Semantic Versioning](https://semver.org).
 - Profile setting `cloak.config`, the path of `cloak.toml`.
 - Test of the whole suite with systemd, reboots, ufw and packet capture: `integration-tests/full-tunnel.sh`.
 - `website/`: veil.tg11.org, with a form to request access to the TG11 gateway and an admin page (sign in with TG11) to review requests, add devices and see the gateway's clients.
+- Settings links on the website set up a device with a QR code, a `veil.conf` file and complete settings. The browser makes the private key, and the server never gets it. "Set up again" on the admin page replaces a device.
 - Device groups on the website's admin page: create, rename and delete groups, and move devices between them.
 
 ### Changed

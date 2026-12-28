@@ -1,29 +1,71 @@
 {% extends "base.html" %}
-{% block title %}Your request · Veil{% endblock %}
+{% block title %}Your device · Veil{% endblock %}
+{% block head %}
+{% if join.state == "approved" %}
+  {# data-cfasync: Cloudflare must not rewrite these. #}
+  <script defer data-cfasync="false" src="/static/vendor/tweetnacl-1.0.3.min.js?v={{ version }}"></script>
+  <script defer data-cfasync="false" src="/static/vendor/qrcode-generator-1.4.4.js?v={{ version }}"></script>
+  <script defer data-cfasync="false" src="/static/setup.js?v={{ version }}"></script>
+{% endif %}
+{% endblock %}
 {% block content %}
 <section>
-  <h1>Your request</h1>
-  <p class="muted">Sent {{ join.created_at[:10] }} by {{ join.name }} for {{ join.device }}. Keep this page's address private: anyone with it can see this page.</p>
+  <h1>Your {{ "request" if join.state == "pending" else "device" }}</h1>
+  <p class="muted">{{ join.name }}, {{ join.device }}, {{ join.created_at[:10] }}. Keep this page's address private: anyone with it can see this page{% if join.state == "approved" and not join.peer_name %} and set up a device in your place{% endif %}.</p>
+  {% if errors %}<div class="errors" role="alert"><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>{% endif %}
 
   {% if join.state == "pending" %}
     <p class="badge pending">Waiting for review</p>
-    {% if join.public_key %}
-      <p>Your public key is saved. Check back here later.</p>
-      <p class="mono small">{{ join.public_key }}</p>
-    {% else %}
-      <p>Your request cannot be approved until you add the public key from your WireGuard app.</p>
-      {% if errors %}<div class="errors" role="alert"><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>{% endif %}
+    <p>There is nothing to do yet. Check back here later. Once you are approved, you can set up your device on this page.</p>
+
+  {% elif join.state == "approved" and not join.peer_name and join.public_key %}
+    <p class="badge no">Not finished</p>
+    <p>Setting up this device stopped halfway. Reload this page in a minute. If this message stays, ask the person who sent you this link to choose “Set up again”.</p>
+
+  {% elif join.state == "approved" and not join.peer_name %}
+    <p class="badge ok">Approved</p>
+    <h2>Set up your device</h2>
+    <ol class="steps">
+      <li>Install the official <strong>WireGuard</strong> app on the device you want to connect.</li>
+      <li>For a phone or tablet, it is easiest to open this page on a computer, so that the phone can scan the QR code.</li>
+      <li>Press the button when you are ready. It works <strong>once, for one device</strong>, so finish in one go.</li>
+    </ol>
+    <form id="setup" method="post" action="/status/{{ token }}/key" hidden>
+      <input type="hidden" name="public_key">
+      <button class="button" type="submit">Show my QR code and settings</button>
+    </form>
+    <div id="setup-failed" class="errors" role="alert" hidden><p>This browser cannot make the key. Turn off private browsing, or open this page in another browser.</p></div>
+    <noscript><p class="notice">The QR code needs JavaScript. Turn it on, or use your own key below.</p></noscript>
+    <p class="muted small">Your browser makes the secret key for the tunnel. The key is not sent to Veil or stored there. Veil only gets the matching public key, which is not secret.</p>
+    <details>
+      <summary class="small">Use a key from the WireGuard app instead</summary>
       <form class="card" method="post" action="/status/{{ token }}/key">
+        <p class="small">In the app, add a tunnel from scratch, let it generate a key pair, and paste the <strong>public</strong> key here. You then type the settings into the app yourself.</p>
         <label>WireGuard public key <input name="public_key" maxlength="44" required spellcheck="false" autocomplete="off" class="mono" placeholder="44 characters ending in ="></label>
-        <button class="button" type="submit">Save key</button>
+        <button class="button ghost" type="submit">Use this key</button>
       </form>
-    {% endif %}
+    </details>
 
   {% elif join.state == "approved" %}
     <p class="badge ok">Approved</p>
-    <p>Open the tunnel you started in the WireGuard app and fill it in like this. Keep the private key the app made, and do not share it with anyone.</p>
-<pre class="config">[Interface]
-PrivateKey = (the key your app made)
+    <div id="with-key" hidden>
+      <p class="notice"><strong>Add this to your device now.</strong> The QR code and settings contain your secret key and are gone when you close this tab. Do not send them to anyone, and use them on one device only.</p>
+      <h2>Phone or tablet: scan this</h2>
+      <p>In the WireGuard app, tap <strong>+</strong>, then <strong>Create from QR code</strong> (Android: <strong>Scan from QR code</strong>). Name it veil.</p>
+      <canvas id="qr" class="qr" role="img" aria-label="QR code with your WireGuard settings"></canvas>
+      <h2>Computer, or the phone you are reading this on</h2>
+      <p>Download the file and choose <strong>Import tunnel(s) from file</strong> in the WireGuard app (iPhone: <strong>Create from file or archive</strong>). On a computer you can also add an empty tunnel and replace its whole text with the copied settings.</p>
+      <p class="actions"><button id="download" class="button" type="button">Download veil.conf</button> <button id="copy" class="button ghost" type="button">Copy settings</button> <span id="copied" class="muted" role="status"></span></p>
+    </div>
+    <div id="without-key">
+      <p>This device is registered. Its settings are below, without the secret key, because Veil never had it.</p>
+      <ul>
+        <li>If you used a key from your WireGuard app, fill in the tunnel like this and keep the private key the app made.</li>
+        <li>If you closed the page before adding the QR code, ask the person who sent you this link to choose “Set up again”. You then get a new link.</li>
+      </ul>
+    </div>
+<pre id="config" class="config" data-public-key="{{ join.public_key }}">[Interface]
+PrivateKey = <span id="private-key">(the key your app made)</span>
 Address = {{ join.address }}
 DNS = {{ settings.client_dns }}
 
@@ -33,7 +75,8 @@ Endpoint = {{ settings.public_endpoint }}
 AllowedIPs = 0.0.0.0/0, ::/0
 PersistentKeepalive = 25</pre>
     <p class="muted small">The gateway has no IPv6 yet. <code>::/0</code> keeps IPv6 traffic in the tunnel, where it is dropped, so it cannot leak around it.</p>
-    <p>Save, then switch the tunnel on. To check it works, your IP address on <a href="https://ifconfig.me">ifconfig.me</a> should now be the gateway's.</p>
+    <p>Then switch the tunnel on. To check it works, your IP address on <a href="https://ifconfig.me">ifconfig.me</a> should now be the gateway's.</p>
+    <p id="forget-row" hidden><button id="forget" class="button ghost" type="button">I added it, clear the key from this page</button></p>
 
   {% elif join.state == "denied" %}
     <p class="badge no">Not approved</p>

@@ -27,9 +27,8 @@
   <p>TG11 runs a Veil gateway that a few people can use. Each request is read by a person, and nobody is added automatically.</p>
   <ol class="steps">
     <li>Install the official <strong>WireGuard</strong> app on your device.</li>
-    <li>In the app, add a tunnel <em>from scratch</em> (on iPhone: <em>Create from scratch</em>) and let it generate a key pair. Do not save it yet.</li>
-    <li>Copy the <strong>public key</strong> into the form below. The private key never leaves your device.</li>
-    <li>After you send the form you get a private link. Once your request is approved, it shows the settings to finish the tunnel.</li>
+    <li>Send the form below. You get a private link; keep it.</li>
+    <li>Once your request is approved, open that link and press one button. You get a QR code to scan with the app, and the same settings as text and as a file.</li>
   </ol>
 
   {% if errors %}
@@ -48,9 +47,6 @@
       </select>
     </label>
     <label>Why do you want to join? <textarea name="reason" rows="3" maxlength="1000" required>{{ form.reason or '' }}</textarea></label>
-    <label>WireGuard public key <span class="muted">(optional now, needed before approval)</span>
-      <input name="public_key" maxlength="44" spellcheck="false" autocomplete="off" class="mono" placeholder="44 characters ending in =" value="{{ form.public_key or '' }}">
-    </label>
     <button class="button" type="submit">Send request</button>
   </form>
 </section>
