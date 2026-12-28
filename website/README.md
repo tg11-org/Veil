@@ -22,9 +22,10 @@ an admin page for the TG11 gateway.
 | `deploy/apache/veil.tg11.org.conf` | Apache | TLS with the Cloudflare origin certificate, reverse proxy. Status links are left out of the access log. |
 
 Spam protection on the form: a hidden trap field, a signed time stamp (too
-fast or older than a day is refused), 3 requests per address per hour (from
-`CF-Connecting-IP`; the server only accepts web traffic from Cloudflare), one
-open request per email address, and at most 50 open requests.
+fast or older than a day is refused), 3 requests per hour from one IPv4
+address or IPv6 /64 network (from `CF-Connecting-IP`; the server only accepts
+web traffic from Cloudflare), one open request per email address, and at most
+50 open requests.
 
 ## Groups
 

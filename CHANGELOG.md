@@ -16,7 +16,11 @@ This project follows [Semantic Versioning](https://semver.org).
 
 ### Security
 
-- Website: updated FastAPI, Starlette, Uvicorn and python-multipart. With the old versions, one crafted form could keep the site busy for seconds. The site also refuses requests larger than 64 KB.
+- Website: updated FastAPI, Starlette, Uvicorn and python-multipart. The site also refuses requests larger than 64 KB.
+
+### Fixed
+
+- Website: the limit for join requests counts a whole IPv6 /64 network as one sender, and the admin page always lists every device that has access.
 
 ### Changed
 
