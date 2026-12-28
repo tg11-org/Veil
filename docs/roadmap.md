@@ -38,7 +38,7 @@ Exit criteria, all in isolated network namespaces with packet capture on the ext
 
 - [x] Device groups: clients in the same group, such as one person's phone and computer, can reach each other through the gateway, while clients in other groups stay isolated. Groups are set per client in `relay.toml` and on the website's admin page.
 - [x] Device names: reach a group's devices by name through Umbra, such as `phone.veil`. Names are set on the website's admin page or with `veilrelay peer hostname`.
-- [ ] Device groups, next step: direct paths between devices when both can be reached. The aim is a private network of your own devices on infrastructure you run, instead of a hosted service such as Tailscale.
+- [ ] Device groups, next step: direct paths between devices when both can be reached, instead of a hosted service such as Tailscale. [Designed](architecture/direct-paths.md), and a prototype passes its tests on Linux. It becomes useful with the Windows client of Phase 4. iPhones keep using the gateway unless there is an app of our own.
 - [ ] Deployment automation
 - [ ] `veilctl service`, `relay test`, health monitoring, and packages for all components
 - [ ] Benchmarks of CPU, memory and throughput
