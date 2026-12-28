@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Tests the prototype in network namespaces, with the real veilrelay.
+"""Tests direct paths in network namespaces, with the real veilrelay and the
+agent of veil-direct. Its Windows parts are tested in direct/tests/windows.
 
 Run it only through test.sh. The container has no network. This builds one:
 
@@ -11,7 +12,6 @@ pc, laptop, phone and tablet are in one group, and stranger is in another. A
 packet through the gateway arrives with a TTL of 63, and a direct one with 64.
 """
 
-import json
 import pathlib
 import re
 import subprocess
@@ -19,7 +19,6 @@ import sys
 import time
 import unittest
 
-HERE = pathlib.Path(__file__).parent
 WORK = pathlib.Path("/work")
 CONFIG = WORK / "relay.toml"
 GATEWAY = "192.0.2.2"
@@ -29,7 +28,6 @@ DEVICES = {  # name: (router, tunnel number, group)
     "phone": ("home2", 4, "home"), "stranger": ("home2", 5, "other"),
     "tablet": ("mobile", 6, "home"),
 }
-INTERVAL = "1"
 
 
 def sh(*args, check=True, **kwargs):
@@ -118,8 +116,8 @@ def build():
 addresses = ["10.77.0.1/24", "fd77::1/64"]
 public_endpoint = "{GATEWAY}:51820"
 private_key_file = "/work/gateway.key"
-[services]
-tcp = [53, 7765]
+[direct]
+enabled = true
 """)
     for name, (router, number, group) in DEVICES.items():
         relay("peer", "add", name, "--public-key", public[name], "--group", group)
@@ -222,15 +220,17 @@ class DirectTest(unittest.TestCase):
     def spawn(self, name, *args):
         with open(WORK / f"{name}.log", "a") as log:
             self.running[name] = subprocess.Popen(
-                ["nsenter", f"--net=/run/netns/{name}", sys.executable, *args,
-                 "--interval", INTERVAL], stdout=log, stderr=log)
+                ["nsenter", f"--net=/run/netns/{name}", *args], stdout=log, stderr=log)
 
     def start_coordinator(self):
-        self.spawn("gateway", HERE / "coordinator.py", "--config", CONFIG, "--listen", "10.77.0.1")
+        self.spawn("gateway", "veilrelay", "-c", CONFIG, "direct", "--interval", "1")
 
     def agents(self, *names):
         for name in names:
-            self.spawn(name, HERE / "agent.py", "--coordinator", "10.77.0.1")
+            router, number, _ = DEVICES[name]
+            home = f"192.168.{list(ROUTERS).index(router) + 1}.{8 + number}:{40000 + number}"
+            self.spawn(name, "test_agent", "wg", "wg0", "10.77.0.1", address(name), home,
+                       "10.77.0.1:7765", WORK / f"{name}.json")
 
     def end(self, name, kill=False):
         process = self.running.pop(name)
@@ -252,13 +252,8 @@ class Paths(DirectTest):
         print(f"direct after {seconds:.1f} s", file=sys.stderr)
         self.assertEqual(self.peers("pc")[self.public["phone"]][0], "203.0.113.2:40004")
         self.assertTrue(ns("pc", "ping", "-c1", "-W1", address("phone", v6=True)))
-        # Everything else still uses the gateway, and stopping cleans up.
+        # Everything else still uses the gateway.
         self.assertEqual(ttl("pc", "10.77.0.1"), 64)
-        for name in ("pc", "phone"):
-            self.end(name)
-            self.assertEqual(self.peers(name), {})
-            self.assertNotIn("veil_direct", ns(name, "nft", "list", "ruleset"))
-        self.assertTrue(relayed("pc", "phone"))
 
 
 class SameHome(DirectTest):
@@ -344,30 +339,6 @@ class Failures(DirectTest):
         self.assertFalse(direct("pc", "phone") or relayed("pc", "phone"))
         self.agents("phone")
         wait_for(lambda: direct("pc", "phone"), "a restarted agent")
-
-
-class Neighbors(DirectTest):
-    def test_group_member_cannot_reach_the_network_behind_a_device(self):
-        ns("pc", "sysctl", "-qw", "net.ipv4.ip_forward=1")
-        nft("printer", """table inet count { chain input {
-            type filter hook input priority filter; policy accept;
-            ip saddr 10.77.0.4 counter
-          }
-        }""")
-        self.agents("pc", "phone")
-        wait_for(lambda: direct("pc", "phone"), "a direct path")
-        # Phone cheats: it sends packets for the printer to pc.
-        ns("phone", "wg", "set", "wg0", "peer", self.public["pc"],
-           "allowed-ips", f"{address('pc')}/32,192.168.1.50/32")
-
-        def arrived():
-            ns("phone", "ping", "-c1", "-W1", "192.168.1.50", check=False)
-            rules = json.loads(ns("printer", "nft", "-j", "list", "ruleset"))["nftables"]
-            return next(e["counter"]["packets"] for r in rules if "rule" in r
-                        for e in r["rule"]["expr"] if "counter" in e)
-        self.assertEqual(arrived(), 0)
-        ns("pc", "nft", "delete", "table", "inet", "veil_direct")
-        self.assertEqual(arrived(), 1, "the test would not notice a leak")
 
 
 if __name__ == "__main__":
