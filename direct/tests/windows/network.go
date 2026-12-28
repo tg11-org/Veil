@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -20,6 +21,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/sys/windows"
 	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
 	"golang.zx2c4.com/wireguard/tun"
@@ -67,7 +69,7 @@ func network(lan netip.Addr) (gateway, other *node) {
 	inner, stack, err := netstack.CreateNetTUN([]netip.Addr{netip.MustParseAddr(gatewayIP)}, nil, 1420)
 	check(err)
 	gateway.net = stack
-	gateway.start(newRouter(inner, &gateway.forwarded), conn.NewDefaultBind())
+	gateway.start(newRouter(inner, &gateway.forwarded), &blockable{Bind: conn.NewDefaultBind()})
 	check(gateway.device.IpcSet(fmt.Sprintf(
 		"public_key=%s\nallowed_ip=%s/32\npublic_key=%s\nallowed_ip=%s/32\n",
 		toHex(pcKey.public), pcIP, toHex(other.public), otherIP)))
@@ -238,7 +240,9 @@ func (n *node) answerQuestions() {
 
 // --- the other PC -------------------------------------------------------------
 
-// A network connection that can lose everything except the gateway.
+// A network connection that can lose everything except the gateway. It also
+// ignores the errors that Windows reports when a port is closed, such as during
+// a restart of the tunnel. wireguard-go would stop to receive.
 type blockable struct {
 	conn.Bind
 	blocked *atomic.Bool
@@ -246,7 +250,7 @@ type blockable struct {
 }
 
 func (b *blockable) allows(endpoint conn.Endpoint) bool {
-	return !b.blocked.Load() || netip.MustParseAddrPort(endpoint.DstToString()).Port() == b.gateway
+	return b.blocked == nil || !b.blocked.Load() || netip.MustParseAddrPort(endpoint.DstToString()).Port() == b.gateway
 }
 
 func (b *blockable) Send(buffers [][]byte, endpoint conn.Endpoint) error {
@@ -261,12 +265,18 @@ func (b *blockable) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
 	for i, receive := range functions {
 		functions[i] = func(packets [][]byte, sizes []int, endpoints []conn.Endpoint) (int, error) {
 			n, err := receive(packets, sizes, endpoints)
+			if errors.Is(err, windows.WSAECONNRESET) || errors.Is(err, windows.WSAENETRESET) {
+				return 0, nil
+			}
+			if err != nil {
+				return n, err
+			}
 			for j := range n {
 				if endpoints[j] != nil && !b.allows(endpoints[j]) {
 					sizes[j] = 0
 				}
 			}
-			return n, err
+			return n, nil
 		}
 	}
 	return functions, port, err

@@ -58,7 +58,7 @@ The internet providers of both sides can see that the two addresses exchange pac
 
 - Some networks, mostly mobile and office ones, use a new port for each destination. A direct path to a device behind a similarly strict router then fails, and the gateway stays in use.
 - A direct path needs the gateway. When it is down, direct paths end too.
-- When a direct path breaks, the connection stops until the gateway takes over. That took about 5 seconds in the Linux tests, with a check every second. The normal setting is every 2 seconds. Checking less often saves energy and makes this longer.
+- When a direct path breaks, the connection stops until the gateway takes over. That took about 10 seconds in the Windows test, with the normal check every 2 seconds. Checking less often saves energy and makes this longer.
 - IPv6 between the devices, port forwarding with UPnP, and several gateways are not covered.
 - Cloak's kill switch allows WireGuard packets only to the gateway. It blocks direct paths today, which is safe. It would need an exception for each approved device, with leak tests.
 - Test packets keep a phone's radio awake. On a phone, a program should look for a path only while two devices exchange traffic.
