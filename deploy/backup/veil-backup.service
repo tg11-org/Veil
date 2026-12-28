@@ -1,0 +1,14 @@
+[Unit]
+Description=Back up the Veil gateway and website
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/veil-backup
+UMask=0077
+Nice=10
+
+ProtectSystem=strict
+ReadWritePaths=/var/backups -/var/lib/veilsite
+PrivateTmp=yes
+PrivateNetwork=yes
+NoNewPrivileges=yes

@@ -13,6 +13,7 @@ This project follows [Semantic Versioning](https://semver.org).
 - Test of the whole suite with systemd, reboots, ufw and packet capture: `integration-tests/full-tunnel.sh`.
 - `website/`: veil.tg11.org, with a form to request access to the TG11 gateway and an admin page (sign in with TG11) to review requests, add devices and see the gateway's clients.
 - Device groups on the website's admin page: create, rename and delete groups, and move devices between them.
+- `deploy/backup/`: a daily backup of a gateway and its website, with steps to restore it.
 
 ### Changed
 
