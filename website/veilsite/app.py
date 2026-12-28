@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import re
 import secrets
 from datetime import datetime, timezone
@@ -13,6 +14,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
+from starlette.exceptions import HTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import db as dbmod
@@ -28,6 +30,8 @@ BAD_GROUP = ("A group name is 1 to 32 lowercase letters, digits or hyphens, and 
              "with a hyphen.")
 BAD_HOSTNAME = ("A device name is 1 to 32 lowercase letters, digits or hyphens, and cannot start or "
                 "end with a hyphen.")
+# Far more than the largest form needs.
+MAX_BODY = 64 * 1024
 EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]+\.[^@\s]{2,}$")
 
 SECURITY_HEADERS = {
@@ -40,6 +44,39 @@ SECURITY_HEADERS = {
     # Status links carry a secret, so never send them on as a referrer.
     "Referrer-Policy": "no-referrer",
 }
+
+
+class BodyLimit:
+    """Stops reading a request that is larger than any form of this site.
+    Counts what arrives, because a request does not have to state its size."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        size = 0
+
+        async def limited():
+            nonlocal size
+            message = await receive()
+            size += len(message.get("body", b""))
+            if size > MAX_BODY:
+                raise HTTPException(status_code=413)
+            return message
+
+        await self.app(scope, limited if scope["type"] == "http" else receive, send)
+
+
+def network(ip: str) -> str:
+    """What counts as one sender. A home gets a whole IPv6 /64 and can pick
+    any address in it, so a limit for a single IPv6 address limits nobody."""
+    try:
+        address = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    if address.version == 4:
+        return str(address)
+    return str(ipaddress.ip_network((address, 64), strict=False))
 
 
 def human_size(value: Any) -> str:
@@ -65,6 +102,7 @@ def human_ago(seconds: Any) -> str:
 def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
                oidc: Optional[OidcClient] = None) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_middleware(BodyLimit)
     app.add_middleware(
         SessionMiddleware,
         secret_key=settings.secret_key,
@@ -148,9 +186,9 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
             errors.append("That is not a WireGuard public key. It is 44 characters and ends in =.")
         elif form["public_key"] and database.key_in_use(form["public_key"]):
             errors.append("That public key is already used. Create a new tunnel in the app.")
+        sender = network(client_ip(request))
         if not errors:
-            ip = client_ip(request)
-            if database.recent_from_ip(ip) >= settings.requests_per_ip_per_hour:
+            if database.recent_from_ip(sender) >= settings.requests_per_ip_per_hour:
                 errors.append("Too many requests from your network. Please try again in an hour.")
             elif database.open_count() >= settings.max_open_requests:
                 errors.append("We cannot take new requests right now. Please try again later.")
@@ -163,7 +201,7 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
 
         _, token = database.create(
             name=form["name"], email=form["email"], device=form["device"],
-            reason=form["reason"], public_key=form["public_key"] or None, ip=client_ip(request),
+            reason=form["reason"], public_key=form["public_key"] or None, ip=sender,
         )
         request.session["flash"] = "Your request was sent. Save this page's address to check on it."
         return RedirectResponse(f"/status/{token}", status_code=303)

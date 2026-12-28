@@ -104,12 +104,17 @@ class Database:
     def by_token(self, token: str) -> Optional[Request]:
         return self._one("token_hash = ?", (token_hash(token),))
 
-    def all(self, limit: int = 200) -> list[Request]:
+    def all(self, closed: int = 100) -> list[Request]:
+        """Waiting requests, then devices with access, then the latest closed
+        ones. Only closed ones are cut off, because a device that is missing
+        here cannot be removed on the admin page."""
         with self._connect() as db:
             rows = db.execute(
                 f"SELECT {_COLUMNS} FROM requests"
-                " ORDER BY state != 'pending', id DESC LIMIT ?",
-                (limit,),
+                " WHERE state IN ('pending', 'approved') OR id IN (SELECT id FROM requests"
+                " WHERE state IN ('denied', 'revoked') ORDER BY id DESC LIMIT ?)"
+                " ORDER BY state != 'pending', state != 'approved', id DESC",
+                (closed,),
             ).fetchall()
         return [Request(**dict(row)) for row in rows]
 
