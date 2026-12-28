@@ -14,6 +14,10 @@ This project follows [Semantic Versioning](https://semver.org).
 - `website/`: veil.tg11.org, with a form to request access to the TG11 gateway and an admin page (sign in with TG11) to review requests, add devices and see the gateway's clients.
 - Device groups on the website's admin page: create, rename and delete groups, and move devices between them.
 
+### Security
+
+- Website: updated FastAPI, Starlette, Uvicorn and python-multipart. With the old versions, one crafted form could keep the site busy for seconds. The site also refuses requests larger than 64 KB.
+
 ### Changed
 
 - `tunnel` in the output of `status --json` is an object with a `state`.

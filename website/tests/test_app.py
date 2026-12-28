@@ -173,6 +173,20 @@ def test_validation_honeypot_and_limits(env):
     assert "Too many requests" in r.text
 
 
+def test_large_requests_are_refused(env):
+    client, _, _ = env
+    form = {"Content-Type": "application/x-www-form-urlencoded"}
+
+    def chunks():  # sent without a Content-Length
+        for _ in range(20):
+            yield b"a" * 5000
+    for body in (b"name=" + b"a" * 70_000, b"a&" * 40_000, chunks()):
+        assert client.post("/request", content=body, headers=form).status_code == 413
+    # The largest form that can be valid, with four-byte characters.
+    sent = join(client, name="\U0001f600" * 80, reason="\U0001f600" * 1000)
+    assert sent.status_code == 303
+
+
 def test_key_added_later(env):
     client, _, _ = env
     url = join(client, public_key="").headers["location"]

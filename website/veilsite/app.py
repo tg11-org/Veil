@@ -13,6 +13,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
+from starlette.exceptions import HTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import db as dbmod
@@ -28,6 +29,8 @@ BAD_GROUP = ("A group name is 1 to 32 lowercase letters, digits or hyphens, and 
              "with a hyphen.")
 BAD_HOSTNAME = ("A device name is 1 to 32 lowercase letters, digits or hyphens, and cannot start or "
                 "end with a hyphen.")
+# Far more than the largest form needs.
+MAX_BODY = 64 * 1024
 EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]+\.[^@\s]{2,}$")
 
 SECURITY_HEADERS = {
@@ -40,6 +43,27 @@ SECURITY_HEADERS = {
     # Status links carry a secret, so never send them on as a referrer.
     "Referrer-Policy": "no-referrer",
 }
+
+
+class BodyLimit:
+    """Stops reading a request that is larger than any form of this site.
+    Counts what arrives, because a request does not have to state its size."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        size = 0
+
+        async def limited():
+            nonlocal size
+            message = await receive()
+            size += len(message.get("body", b""))
+            if size > MAX_BODY:
+                raise HTTPException(status_code=413)
+            return message
+
+        await self.app(scope, limited if scope["type"] == "http" else receive, send)
 
 
 def human_size(value: Any) -> str:
@@ -65,6 +89,7 @@ def human_ago(seconds: Any) -> str:
 def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
                oidc: Optional[OidcClient] = None) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_middleware(BodyLimit)
     app.add_middleware(
         SessionMiddleware,
         secret_key=settings.secret_key,
