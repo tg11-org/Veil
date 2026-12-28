@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from fastapi import FastAPI, Form, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
@@ -41,8 +41,8 @@ EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]+\.[^@\s]{2,}$")
 
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
-        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'self' "
-        "https://accounts.tg11.org; frame-ancestors 'none'; base-uri 'none'"
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; "
+        "form-action 'self' https://accounts.tg11.org; frame-ancestors 'none'; base-uri 'none'"
     ),
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
@@ -102,6 +102,23 @@ def human_ago(seconds: Any) -> str:
             count = seconds // length
             return f"{count} {unit}{'s' if count != 1 else ''} ago"
     return "just now"
+
+
+def web_app(name: str, start: str, version: str) -> JSONResponse:
+    """What a phone needs to open the site from its home screen like an app."""
+    return JSONResponse({
+        "id": start,
+        "name": name,
+        "short_name": name,
+        "start_url": start,
+        # The whole site, so that signing in can come back to the app.
+        "scope": "/",
+        "display": "standalone",
+        "background_color": "#f7f7f5",
+        "theme_color": "#4b47c9",
+        "icons": [{"src": f"/static/icon-{size}.png?v={version}", "sizes": f"{size}x{size}",
+                   "type": "image/png"} for size in (192, 512)],
+    }, media_type="application/manifest+json", headers={"Cache-Control": "no-cache"})
 
 
 def static_version() -> str:
@@ -545,6 +562,14 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
                     database.revoke(join.id, by=who)
                     request.session["flash"] = f"Removed {join.name}'s access."
         return RedirectResponse("/admin", status_code=303)
+
+    @app.get("/veil.webmanifest")
+    def public_web_app():
+        return web_app("Veil", "/", templates.env.globals["version"])
+
+    @app.get("/veil-admin.webmanifest")
+    def admin_web_app():
+        return web_app("Veil Admin", "/admin", templates.env.globals["version"])
 
     @app.get("/healthz")
     def healthz():

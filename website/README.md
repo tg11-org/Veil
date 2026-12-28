@@ -63,6 +63,35 @@ The database gets two new columns by itself at the first start. An older
 version of the site still runs with that database, but cannot finish devices
 that were approved and not set up yet.
 
+## On a phone's home screen
+
+The site can be opened from the home screen in its own window, without an app
+store. On an iPhone, open the page in Safari, tap Share, then "Add to Home
+Screen", leave "Open as Web App" on, and tap Add. The page that is open when
+you add it decides what the icon opens:
+
+| Added from | Opens |
+| --- | --- |
+| `/admin`, while signed in | "Veil Admin", at the admin page |
+| the front page | "Veil", at the front page |
+| a settings link | that same link, so the icon is as private as the link |
+
+If you add it while you are signed out, the open page is TG11 Accounts, and the
+icon is for that site.
+
+- This is the website in its own window. The VPN itself still runs in the
+  WireGuard app.
+- The iPhone copies the cookies once, when the icon is made. After that the app
+  and Safari are separate, so sign in and sign out in each of them.
+- A device cannot be set up inside the app. The secret key lives in one open
+  page, and a phone may close the app when the person switches to WireGuard.
+  The page asks them to open the link in the browser instead.
+- There is no service worker, so no page is stored for offline use.
+
+The two manifests are `/veil.webmanifest` and `/veil-admin.webmanifest`. The
+icons are the mark of `favicon.svg` on a full square, because phones round the
+corners themselves.
+
 ## Groups
 
 Devices in the same group can reach each other; see Relay's deployment guide.

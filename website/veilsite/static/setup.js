@@ -5,7 +5,9 @@
 "use strict";
 
 (function () {
-  const slot = "veil-key:" + location.pathname;
+  // After an error, the address of this page ends in /key. Without removing
+  // that, a second try would make a new key and then not find it.
+  const slot = "veil-key:" + location.pathname.replace(/\/key$/, "");
   const byId = (id) => document.getElementById(id);
   const encode = (bytes) => btoa(String.fromCharCode(...bytes));
   const decode = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
@@ -20,6 +22,12 @@
   }
 
   function startSetup(form) {
+    // The key lives as long as this page. A phone may end a home screen app
+    // when the person switches to WireGuard, and the link works only once.
+    if (veilInApp) {
+      byId("setup-in-app").hidden = false;
+      return;
+    }
     form.hidden = false;
     form.addEventListener("submit", (event) => {
       try {
