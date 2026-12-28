@@ -51,6 +51,11 @@ def wait_for(condition, what, seconds=25):
         if condition():
             return time.monotonic() - started
         time.sleep(0.1)
+    for name in ("pc", "phone"):  # The only two that the longer tests use.
+        log = WORK / f"{name}.log"
+        print(f"--- {name}\n{log.read_text() if log.exists() else ''}"
+              + ns(name, "sh", "-c", "for i in endpoints allowed-ips transfer latest-handshakes; "
+                   "do wg show wg0 $i; done", check=False), file=sys.stderr)
     raise AssertionError(f"timed out: {what}")
 
 

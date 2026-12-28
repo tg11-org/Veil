@@ -194,6 +194,7 @@ impl<S: System> Agent<S> {
             // A device that direct packets could pass through takes no part.
             path.heard = isolated && path.last.is_some_and(|last| now - last < limit);
             if !path.heard {
+                path.switch = None;
                 silent.push(key.clone());
             }
         }
@@ -416,6 +417,14 @@ impl<S: System> Agent<S> {
     }
 
     pub fn stop(&mut self) {
+        // Hearing nobody makes the others use the gateway at their next
+        // question. Otherwise they would first wait for this device.
+        if self.paths.values().any(|path| path.direct) {
+            for path in self.paths.values_mut() {
+                path.heard = false;
+            }
+            let _ = self.ask();
+        }
         if self.system.peers().is_ok()
             && let Err(error) = self.remove_all()
         {

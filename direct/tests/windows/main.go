@@ -288,7 +288,7 @@ func (t *test) disable() {
 	log.Print(run(t.program, "disable"))
 	expect(t.onlyGateway() && exec.Command("sc.exe", "query", service).Run() != nil,
 		"turning it off leaves nothing behind")
-	waitFor(20*time.Second, "the gateway again", t.relayed)
+	waitFor(5*time.Second, "the gateway again", t.relayed)
 }
 
 // The other PC cheats: it sends packets for the address that this PC has in

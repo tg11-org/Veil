@@ -279,8 +279,8 @@ fn both_switch_together_and_clean_up() {
     agent.stop();
     assert!(test.only_gateway(0));
     assert_eq!(test.world.borrow().tunnels[0].saved, State::default());
-    test.wait(12);
-    assert!(!test.direct(1), "the other one notices");
+    test.wait(2);
+    assert!(!test.direct(1), "the other one is told");
 }
 
 #[test]
