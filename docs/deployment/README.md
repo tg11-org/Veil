@@ -44,6 +44,10 @@ sudo veilctl --config-dir ~/.config/veil doctor
 
 `dns resolve` and `dns test` work for every user that can read `umbra.toml`.
 
+## Backups
+
+[deploy/backup](../../deploy/backup/README.md) saves the gateway's key, its clients and the website every day. Without a copy of the key, a new server cannot replace a lost one, and every client has to be set up again.
+
 ## More than one gateway
 
 Number the gateways from 0, and give each one its own name, key and tunnel network. Then a device can have a profile for every gateway, and a lost server does not affect the others.
