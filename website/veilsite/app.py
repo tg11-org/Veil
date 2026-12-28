@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
+import ipaddress
+import mimetypes
 import re
 import secrets
 from datetime import datetime, timezone
@@ -13,6 +16,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
+from starlette.exceptions import HTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import db as dbmod
@@ -23,16 +27,21 @@ from .oidc import SignInError
 from .settings import Settings
 
 HERE = Path(__file__).parent
+# Some systems call these text/plain, and browsers then refuse to run them.
+mimetypes.add_type("text/javascript", ".js")
 DEVICES = ["iPhone or iPad", "Android", "macOS", "Windows", "Linux", "Other"]
 BAD_GROUP = ("A group name is 1 to 32 lowercase letters, digits or hyphens, and cannot start "
              "with a hyphen.")
+BAD_KEY = "That is not a WireGuard public key. It is 44 characters and ends in =."
 BAD_HOSTNAME = ("A device name is 1 to 32 lowercase letters, digits or hyphens, and cannot start or "
                 "end with a hyphen.")
+# Far more than the largest form needs.
+MAX_BODY = 64 * 1024
 EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]+\.[^@\s]{2,}$")
 
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
-        "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self' "
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'self' "
         "https://accounts.tg11.org; frame-ancestors 'none'; base-uri 'none'"
     ),
     "X-Content-Type-Options": "nosniff",
@@ -40,6 +49,39 @@ SECURITY_HEADERS = {
     # Status links carry a secret, so never send them on as a referrer.
     "Referrer-Policy": "no-referrer",
 }
+
+
+class BodyLimit:
+    """Stops reading a request that is larger than any form of this site.
+    Counts what arrives, because a request does not have to state its size."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        size = 0
+
+        async def limited():
+            nonlocal size
+            message = await receive()
+            size += len(message.get("body", b""))
+            if size > MAX_BODY:
+                raise HTTPException(status_code=413)
+            return message
+
+        await self.app(scope, limited if scope["type"] == "http" else receive, send)
+
+
+def network(ip: str) -> str:
+    """What counts as one sender. A home gets a whole IPv6 /64 and can pick
+    any address in it, so a limit for a single IPv6 address limits nobody."""
+    try:
+        address = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    if address.version == 4:
+        return str(address)
+    return str(ipaddress.ip_network((address, 64), strict=False))
 
 
 def human_size(value: Any) -> str:
@@ -62,9 +104,19 @@ def human_ago(seconds: Any) -> str:
     return "just now"
 
 
+def static_version() -> str:
+    """Changes with the static files, so that caches never mix old and new."""
+    digest = hashlib.sha256()
+    for path in sorted((HERE / "static").rglob("*")):
+        if path.is_file():
+            digest.update(path.read_bytes())
+    return digest.hexdigest()[:12]
+
+
 def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
                oidc: Optional[OidcClient] = None) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_middleware(BodyLimit)
     app.add_middleware(
         SessionMiddleware,
         secret_key=settings.secret_key,
@@ -77,6 +129,7 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
     templates = Jinja2Templates(directory=HERE / "templates")
     templates.env.filters["size"] = human_size
     templates.env.filters["ago"] = human_ago
+    templates.env.globals["version"] = static_version()
     database = dbmod.Database(settings.database)
     gateway = gateway or Gateway(settings.gateway_socket)
     oidc = oidc or OidcClient(settings)
@@ -117,12 +170,11 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
         email: str = Form(""),
         device: str = Form(""),
         reason: str = Form(""),
-        public_key: str = Form(""),
         stamp: str = Form(""),
         website: str = Form(""),
     ):
         form = {"name": name.strip(), "email": email.strip(), "device": device,
-                "reason": reason.strip(), "public_key": public_key.strip()}
+                "reason": reason.strip()}
         errors = []
         try:
             _, signed_at = form_signer.loads(stamp, max_age=24 * 3600, return_timestamp=True)
@@ -144,13 +196,9 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
             errors.append("Choose your device.")
         if not 1 <= len(form["reason"]) <= 1000:
             errors.append("Tell us in a few words why you want to join (at most 1000 characters).")
-        if form["public_key"] and not valid_public_key(form["public_key"]):
-            errors.append("That is not a WireGuard public key. It is 44 characters and ends in =.")
-        elif form["public_key"] and database.key_in_use(form["public_key"]):
-            errors.append("That public key is already used. Create a new tunnel in the app.")
+        sender = network(client_ip(request))
         if not errors:
-            ip = client_ip(request)
-            if database.recent_from_ip(ip) >= settings.requests_per_ip_per_hour:
+            if database.recent_from_ip(sender) >= settings.requests_per_ip_per_hour:
                 errors.append("Too many requests from your network. Please try again in an hour.")
             elif database.open_count() >= settings.max_open_requests:
                 errors.append("We cannot take new requests right now. Please try again later.")
@@ -163,7 +211,7 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
 
         _, token = database.create(
             name=form["name"], email=form["email"], device=form["device"],
-            reason=form["reason"], public_key=form["public_key"] or None, ip=client_ip(request),
+            reason=form["reason"], public_key=None, ip=sender,
         )
         request.session["flash"] = "Your request was sent. Save this page's address to check on it."
         return RedirectResponse(f"/status/{token}", status_code=303)
@@ -181,21 +229,51 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
 
     @app.post("/status/{token}/key", response_class=HTMLResponse)
     def add_key(request: Request, token: str, public_key: str = Form("")):
+        """Finish an approved request with the public key of its device. This
+        works once, so that a link that leaks later gives nobody access."""
         join = find(token)
-        if join is None or join.state != "pending":
-            return RedirectResponse(f"/status/{token}", status_code=303)
-        key = public_key.strip()
-        errors = []
+        back = RedirectResponse(f"/status/{token}", status_code=303)
+        if join is None or join.state != "approved" or join.peer_name:
+            return back
+        key, error = public_key.strip(), None
         if not valid_public_key(key):
-            errors.append("That is not a WireGuard public key. It is 44 characters and ends in =.")
+            error = BAD_KEY
         elif database.key_in_use(key):
-            errors.append("That public key is already used. Create a new tunnel in the app.")
-        if errors:
-            return page(request, "status.html", status_code=400, join=join, token=token,
-                        errors=errors)
-        database.set_key(join.id, key)
-        request.session["flash"] = "Your public key was saved."
-        return RedirectResponse(f"/status/{token}", status_code=303)
+            error = "That public key is already used. Create a new tunnel in the app."
+        elif database.claim(join.id, key):
+            try:
+                connect(join, key)
+            except GatewayError:
+                database.unclaim(join.id, key)
+                error = ("The gateway could not add this device. Try again in a few minutes. If it "
+                         "keeps happening, tell the person who sent you this link.")
+        if error:
+            return page(request, "status.html", status_code=400, join=database.get(join.id),
+                        token=token, errors=[error])
+        return back
+
+    def connect(join: dbmod.Request, key: str) -> None:
+        """Add the device of an approved request to the gateway."""
+        peer = gateway.add(peer_name(join.id, join.name), key, join.setup_group)
+        if not database.finish_setup(join.id, key, peer_name=peer.name, address=peer.address,
+                                     gateway_public_key=peer.gateway_public_key):
+            gateway.remove(peer.name)
+            raise GatewayError("the access was changed at the same time")
+        if join.setup_hostname:
+            try:
+                gateway.set_hostname(peer.name, join.setup_hostname)
+            except GatewayError:
+                pass  # The device works without its name, and the admin can set it again.
+
+    def disconnect(join: dbmod.Request) -> dict[str, Any]:
+        """Take the device of a request off the gateway, if it is there.
+        Returns what the gateway knew about it."""
+        name = join.peer_name or peer_name(join.id, join.name)
+        for peer in gateway.status().get("peers", []):
+            if peer["name"] == name:
+                gateway.remove(name)
+                return peer
+        return {}
 
     # ----------------------------------------------------------------- admin
 
@@ -299,11 +377,13 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
             return BAD_GROUP
         if action == "rename":
             gateway.rename_group(group, new)
+            database.change_setup_group(group, new)
             return f"Renamed the group {group} to {new}."
         if action == "delete":
             if not confirmed:
                 return "Tick the box to confirm deleting the group."
             gateway.remove_group(group)
+            database.change_setup_group(group, None)
             return (f"Deleted the group {group}. Its devices are still on the gateway, but can "
                     "no longer reach each other.")
         if not peers:
@@ -350,7 +430,8 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
     def add_device(request: Request, csrf: str = Form(""), name: str = Form(""),
                    device: str = Form(""), public_key: str = Form(""),
                    group: str = Form("")):
-        """Add a device straight away, without a join request."""
+        """Add a device without a join request. Without a public key, the
+        settings link makes one."""
         admin = admin_or_none(request)
         if admin is None or not check_csrf(request, csrf):
             return Response("Forbidden", status_code=403)
@@ -359,13 +440,21 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
             request.session["flash"] = "Give the device a name, at most 80 characters."
         elif device not in DEVICES:
             request.session["flash"] = "Choose the kind of device."
-        elif not valid_public_key(key):
-            request.session["flash"] = (
-                "That is not a WireGuard public key. It is 44 characters and ends in =.")
-        elif database.key_in_use(key):
+        elif key and not valid_public_key(key):
+            request.session["flash"] = BAD_KEY
+        elif key and database.key_in_use(key):
             request.session["flash"] = "That public key is already used by another device."
         elif group and not valid_group(group):
             request.session["flash"] = BAD_GROUP
+        elif not key:
+            join, token = database.create(
+                name=name, email="", device=device, reason=f"Added by {admin['name']}.",
+                public_key=None, ip="admin",
+            )
+            database.accept(join.id, by=admin["name"], group=group or None)
+            request.session["flash"] = (
+                f"Added {name}. Send them this link to set up the device. It works for one "
+                f"device: {settings.base_url}/status/{token}")
         else:
             join, token = database.create(
                 name=name, email="", device=device, reason=f"Added by {admin['name']}.",
@@ -393,7 +482,7 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
         if admin is None or not check_csrf(request, csrf):
             return Response("Forbidden", status_code=403)
         join = database.get(request_id)
-        if join is None or action not in {"approve", "deny", "revoke", "link"}:
+        if join is None or action not in {"approve", "deny", "revoke", "link", "reset"}:
             return Response("Not found", status_code=404)
         who = admin["name"]
         group = group.strip().lower()
@@ -403,9 +492,10 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
 
         if action == "approve" and join.state == "pending":
             if not join.public_key:
+                database.accept(join.id, by=who, group=group or None)
                 request.session["flash"] = (
-                    f"Request {join.id} has no public key yet. They can add one on their "
-                    "status page.")
+                    f"Approved {join.name}. They can now set up their device on their status "
+                    "page.")
             else:
                 name = peer_name(join.id, join.name)
                 try:
@@ -426,15 +516,31 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
             request.session["flash"] = (
                 f"New settings link for {join.name} (the old one no longer works): "
                 f"{settings.base_url}/status/{token}")
-        elif action == "revoke" and join.state == "approved" and join.peer_name:
+        elif action == "reset" and join.state == "approved":
+            if confirm != "yes":
+                request.session["flash"] = "Tick the box to confirm setting up again."
+            else:
+                try:
+                    old = disconnect(join)
+                except GatewayError as failure:
+                    request.session["flash"] = (
+                        f"The gateway did not remove the old device: {failure}")
+                else:
+                    database.reset_setup(join.id, group=old.get("group") or join.setup_group,
+                                         hostname=old.get("hostname") or join.setup_hostname)
+                    token = database.new_token(join.id)
+                    request.session["flash"] = (
+                        f"{join.name} can set up a device again with this new link (the old one "
+                        f"no longer works): {settings.base_url}/status/{token}")
+        elif action == "revoke" and join.state == "approved":
             if confirm != "yes":
                 request.session["flash"] = "Tick the box to confirm removing access."
             else:
                 try:
-                    gateway.remove(join.peer_name)
+                    disconnect(join)
                 except GatewayError as failure:
                     request.session["flash"] = (
-                        f"The gateway did not remove {join.peer_name}: {failure}")
+                        f"The gateway did not remove {join.name}: {failure}")
                 else:
                     database.revoke(join.id, by=who)
                     request.session["flash"] = f"Removed {join.name}'s access."

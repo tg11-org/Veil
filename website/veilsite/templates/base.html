@@ -5,8 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Veil{% endblock %}</title>
   <meta name="description" content="Veil is an open-source, self-hosted network privacy suite: a DNS resolver you control and a full VPN tunnel with tested leak prevention.">
-  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/style.css?v={{ version }}">
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  {% block head %}{% endblock %}
 </head>
 <body>
   <header class="top">

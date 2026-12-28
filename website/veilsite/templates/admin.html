@@ -83,16 +83,16 @@
 
 <section>
   <h2>Add a device</h2>
-  <p class="muted small">For someone you add yourself. In their WireGuard app they create a tunnel from scratch and send you its public key. After adding, you get a link with their settings to send them.</p>
+  <p class="muted small">For someone you add yourself. You get a link to send them, or to open yourself. It shows a QR code for the WireGuard app, and works for one device.</p>
   <form class="card" method="post" action="/admin/devices">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label>Name <input name="name" maxlength="80" required placeholder="e.g. Sam's phone"></label>
     <label>Device
       <select name="device" required>{% for d in devices %}<option>{{ d }}</option>{% endfor %}</select>
     </label>
-    <label>WireGuard public key <input name="public_key" maxlength="44" required spellcheck="false" autocomplete="off" class="mono" placeholder="44 characters ending in ="></label>
+    <label>WireGuard public key (optional) <input name="public_key" maxlength="44" spellcheck="false" autocomplete="off" class="mono" placeholder="44 characters ending in ="> <small>Only if the device already has its own key. Leave empty otherwise.</small></label>
     <label>Group (optional) <input name="group" maxlength="32" list="groups" spellcheck="false" autocomplete="off" autocapitalize="none" placeholder="e.g. sam"> <small>Devices in the same group can reach each other. Leave empty to keep this one apart.</small></label>
-    <button class="button" type="submit">Add to gateway</button>
+    <button class="button" type="submit">Add device</button>
   </form>
 </section>
 
@@ -106,15 +106,26 @@
       </div>
       <p class="small">{% if j.email %}<a href="mailto:{{ j.email }}">{{ j.email }}</a> · {% endif %}{{ j.device }} · {% if j.ip == "admin" %}added on this page{% else %}from {{ j.ip }}{% endif %}</p>
       <blockquote>{{ j.reason }}</blockquote>
-      <p class="small">Public key: {% if j.public_key %}<span class="mono">{{ j.public_key }}</span>{% else %}<span class="muted">not given yet</span>{% endif %}</p>
+      <p class="small">Public key: {% if j.public_key %}<span class="mono">{{ j.public_key }}</span>{% else %}<span class="muted">made when they open their link</span>{% endif %}</p>
       {% if j.state == "pending" %}
         <div class="row">
-          <form class="row" method="post" action="/admin/requests/{{ j.id }}/approve"><input type="hidden" name="csrf" value="{{ csrf }}"><label class="inline">Group <input name="group" maxlength="32" list="groups" spellcheck="false" autocomplete="off" autocapitalize="none" placeholder="optional"></label> <button class="button" type="submit"{% if not j.public_key %} disabled title="Needs a public key"{% endif %}>Approve and add</button></form>
+          <form class="row" method="post" action="/admin/requests/{{ j.id }}/approve"><input type="hidden" name="csrf" value="{{ csrf }}"><label class="inline">Group <input name="group" maxlength="32" list="groups" spellcheck="false" autocomplete="off" autocapitalize="none" placeholder="optional"></label> <button class="button" type="submit">Approve</button></form>
           <form method="post" action="/admin/requests/{{ j.id }}/deny"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button ghost" type="submit">Deny</button></form>
         </div>
       {% elif j.state == "approved" %}
+        {% if j.peer_name %}
         <p class="small">Client <span class="mono">{{ j.peer_name }}</span> at {{ j.address }}, approved by {{ j.decided_by }} on {{ j.decided_at[:10] }}.</p>
+        {% else %}
+        <p class="small"><strong>Not set up yet.</strong> Approved by {{ j.decided_by }} on {{ j.decided_at[:10] }}. The device joins the gateway{% if j.setup_group %} in the group {{ j.setup_group }}{% endif %} when they use their link.</p>
+        {% endif %}
         <form method="post" action="/admin/requests/{{ j.id }}/link"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="link" type="submit">Make a new settings link</button></form>
+        {% if j.public_key %}
+        <details>
+          <summary class="small">Set up again</summary>
+          <p class="small muted">For a new phone, or when the QR code was lost. The device that uses this access now is disconnected, and you get a link for the next one. Group and name stay the same.</p>
+          <form class="row" method="post" action="/admin/requests/{{ j.id }}/reset"><input type="hidden" name="csrf" value="{{ csrf }}"><label class="inline"><input type="checkbox" name="confirm" value="yes" required> Confirm</label> <button class="button ghost" type="submit">Set up again</button></form>
+        </details>
+        {% endif %}
         <form class="row" method="post" action="/admin/requests/{{ j.id }}/revoke"><input type="hidden" name="csrf" value="{{ csrf }}"><label class="inline"><input type="checkbox" name="confirm" value="yes" required> Confirm</label> <button class="button danger" type="submit">Remove access</button></form>
       {% else %}
         <p class="small muted">{{ j.state | capitalize }} by {{ j.decided_by }} on {{ (j.decided_at or '')[:10] }}.</p>
