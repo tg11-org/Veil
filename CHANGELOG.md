@@ -15,6 +15,14 @@ This project follows [Semantic Versioning](https://semver.org).
 - Settings links on the website set up a device with a QR code, a `veil.conf` file and complete settings. The browser makes the private key, and the server never gets it. "Set up again" on the admin page replaces a device.
 - Device groups on the website's admin page: create, rename and delete groups, and move devices between them.
 
+### Security
+
+- Website: updated FastAPI, Starlette, Uvicorn and python-multipart. The site also refuses requests larger than 64 KB.
+
+### Fixed
+
+- Website: the limit for join requests counts a whole IPv6 /64 network as one sender, and the admin page always lists every device that has access.
+
 ### Changed
 
 - `tunnel` in the output of `status --json` is an object with a `state`.

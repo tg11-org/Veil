@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from veilsite import app as appmod
 from veilsite import db as dbmod
+from veilsite.db import Database
 from veilsite.gateway import Gateway, GatewayError, NewPeer, peer_name, valid_group, valid_hostname, valid_public_key
 from veilsite.settings import Settings
 
@@ -189,6 +190,48 @@ def test_validation_honeypot_and_limits(env):
     assert join(client, email="c@example.com").status_code == 303
     r = join(client, email="d@example.com")
     assert "Too many requests" in r.text
+
+
+def test_large_requests_are_refused(env):
+    client, _, _ = env
+    form = {"Content-Type": "application/x-www-form-urlencoded"}
+
+    def chunks():  # sent without a Content-Length
+        for _ in range(20):
+            yield b"a" * 5000
+    for body in (b"name=" + b"a" * 70_000, b"a&" * 40_000, chunks()):
+        assert client.post("/request", content=body, headers=form).status_code == 413
+    # The largest form that can be valid, with four-byte characters.
+    sent = join(client, name="\U0001f600" * 80, reason="\U0001f600" * 1000)
+    assert sent.status_code == 303
+
+
+def test_ipv6_senders_count_by_network(env):
+    client, _, _ = env
+
+    def send(number, ip):
+        return client.post("/request", headers={"CF-Connecting-IP": ip}, data={
+            "name": "Dana", "email": f"d{number}@example.com", "device": "Android",
+            "reason": "Travel", "stamp": stamp(client)}, follow_redirects=False).status_code
+    assert [send(n, f"2001:db8:1:2:{n}::9") for n in range(1, 5)] == [303, 303, 303, 400]
+    assert send(5, "2001:db8:1:3::9") == 303
+    assert [send(n, f"192.0.2.{n}") for n in range(6, 10)] == [303] * 4
+
+
+def test_devices_with_access_stay_on_the_admin_page(tmp_path):
+    database = Database(str(tmp_path / "db.sqlite3"))
+
+    def create(name):
+        return database.create(name=name, email="", device="Other", reason="x",
+                               public_key=None, ip="192.0.2.1")[0].id
+    database.approve(create("Mom"), by="gage", peer_name="web-1-mom", address="10.77.0.3/32",
+                     gateway_public_key=GW_KEY)
+    for number in range(250):
+        database.deny(create(f"spam {number}"), by="gage")
+    create("Dana")
+    names = [request.name for request in database.all()]
+    assert names[:3] == ["Dana", "Mom", "spam 249"]
+    assert len(names) == 102
 
 
 def test_setup_link_works_once_and_only_after_approval(env):
