@@ -5,13 +5,14 @@ an admin page for the TG11 gateway.
 
 - **Public** (`/`): what Veil is, and a form to request access to the TG11
   gateway. Each request gets a private status link. Once approved, that page
-  shows the WireGuard settings. The private key never leaves the requester's
-  device: they paste only the public key.
+  sets up the device: one button gives a QR code, a `veil.conf` file and the
+  settings as text. The private key is made in the browser; see "Setting up a
+  device".
 - **Admin** (`/admin`): sign in with TG11 Accounts. Only the account ids in
   `VEILSITE_ADMIN_SUBS` get in. It shows the gateway's state and clients from
   `veilrelay status`, lists requests to approve or deny, can add a device
-  directly from a public key, creates and manages groups of devices, makes a
-  new settings link, and removes access.
+  without a request, creates and manages groups of devices, makes a
+  new settings link, lets someone set up a device again, and removes access.
 
 ## How it is put together
 
@@ -26,6 +27,41 @@ fast or older than a day is refused), 3 requests per hour from one IPv4
 address or IPv6 /64 network (from `CF-Connecting-IP`; the server only accepts
 web traffic from Cloudflare), one open request per email address, and at most
 50 open requests.
+
+## Setting up a device
+
+1. The admin approves a request, or adds a device on `/admin`. Nothing is
+   added to the gateway yet.
+2. The person opens their link and presses "Show my QR code and settings".
+   Their browser makes a WireGuard key pair and sends only the **public** key.
+3. The site adds that key to the gateway, in the group the admin chose, and
+   answers with the address. The page puts the private key into the settings
+   and draws the QR code, all in the browser.
+
+The private key is never sent to the server or stored there. It stays in that
+one browser tab (`sessionStorage`), so it survives a reload, and is gone when
+the tab is closed or the person presses the clear button. The site therefore
+cannot show the QR code a second time.
+
+A link sets up one device, once. After that, the link only shows the settings
+without the private key, so a link that leaks later gives no access. Before
+that, whoever has the link can use it, so send it privately. For a new phone or
+a lost QR code, use "Set up again" on `/admin`: it takes the old device off the
+gateway and makes a new link. The group and the name stay; the address can
+change, so check any firewall rule that names the old address.
+
+What this does not protect against: the page's script comes from this site
+through Cloudflare. Whoever controls either could change the script to steal
+keys. People who do not want to rely on that can choose "Use a key from the
+WireGuard app instead" and paste only their public key.
+
+The scripts are in `veilsite/static`, with two small libraries in `vendor/`.
+The Content-Security-Policy allows scripts only from this site, and none
+inline.
+
+The database gets two new columns by itself at the first start. An older
+version of the site still runs with that database, but cannot finish devices
+that were approved and not set up yet.
 
 ## Groups
 

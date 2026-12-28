@@ -36,6 +36,7 @@
   }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--text); }
 a { color: var(--accent); }
 .wrap { max-width: 860px; margin: 0 auto; padding: 0 20px; }
@@ -92,6 +93,8 @@ button.link { background: none; border: 0; color: var(--accent); font: inherit; 
 .badge.pending { background: var(--tint-warn); color: var(--warn); }
 .badge.no { background: var(--tint-bad); color: var(--bad); }
 pre.config { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; overflow-x: auto; font-size: 14px; }
+/* Always dark on white, because many scanners cannot read inverted codes. */
+canvas.qr { display: block; margin-bottom: 28px; width: 320px; max-width: 100%; height: auto; image-rendering: pixelated; border: 1px solid var(--line); border-radius: var(--radius); }
 .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 0 0 16px; }
 .facts div { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 14px; }
 .facts dt { color: var(--muted); font-size: 13px; }
