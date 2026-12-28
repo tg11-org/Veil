@@ -7,10 +7,16 @@ repository = "https://github.com/tg11-org/Veil"
 license = "MPL-2.0"
 publish = false
 
-[lints.rust]
+[lints]
+workspace = true
+
+[workspace]
+members = ["direct"]
+
+[workspace.lints.rust]
 unsafe_code = "forbid"
 
-[lints.clippy]
+[workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 
 [profile.release]
