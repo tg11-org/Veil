@@ -58,6 +58,9 @@ enum Command {
     Service(Options),
 }
 
+/// Windows' ERROR_VIRUS_INFECTED.
+const BLOCKED_BY_ANTIVIRUS: i32 = 225;
+
 #[derive(Args, Clone)]
 struct Options {
     /// Name of the tunnel in the WireGuard app. Needed only if several are active
@@ -433,7 +436,7 @@ fn agree() -> Result<()> {
          internet address, and you will learn theirs. It tells roughly where someone\n\
          is. PCs behind the same router also learn each other's local address.\n\
          Everyone else, and devices that do not turn this on, learn nothing.\n\n\
-         \"veil-direct disable\" turns it off again.\n"
+         To turn it off again, use \"disable\" in place of \"enable\".\n"
     );
     print!("Type yes to turn it on: ");
     io::stdout().flush()?;
@@ -444,6 +447,15 @@ fn agree() -> Result<()> {
         "nothing was changed"
     );
     Ok(())
+}
+
+/// The folder is not in the PATH, and the two shells need different commands.
+fn how_to_run(command: &str) -> String {
+    let program = folder().join("veil-direct.exe");
+    let program = program.display();
+    format!(
+        "  PowerShell:      & \"{program}\" {command}\n  Command Prompt:  \"{program}\" {command}"
+    )
 }
 
 fn enable(options: Options, yes: bool) -> Result<()> {
@@ -496,7 +508,7 @@ fn enable(options: Options, yes: bool) -> Result<()> {
         ServiceAccess::START | ServiceAccess::CHANGE_CONFIG,
     )?;
     service.set_description(
-        "Connects the PCs of your Veil group directly. Turn off with: veil-direct disable",
+        "Connects the PCs of your Veil group directly. Turn off with: veil-direct.exe disable",
     )?;
     // A killed service leaves direct peers behind, and removes them when it
     // starts again. Windows needs the right to start for this action.
@@ -511,12 +523,26 @@ fn enable(options: Options, yes: bool) -> Result<()> {
         actions: Some(vec![restart; 3]),
     })?;
     service.set_failure_actions_on_non_crash_failures(true)?;
-    service.start::<&str>(&[])?;
+    if let Err(error) = service.start::<&str>(&[]) {
+        drop(service);
+        remove_service(&manager).context("the service does not start and cannot be removed")?;
+        if let windows_service::Error::Winapi(error) = &error
+            && error.raw_os_error() == Some(BLOCKED_BY_ANTIVIRUS)
+        {
+            bail!(
+                "the antivirus program of this PC blocked veil-direct, so direct connections are off"
+            );
+        }
+        return Err(error).context("the service does not start, so direct connections are off");
+    }
     println!("Direct connections are on for the tunnel {tunnel}.");
 
     let place = SocketAddr::new(gateway, options.port);
     match protocol::connect(place) {
-        Ok(_) => println!("See which PCs are connected directly: veil-direct status"),
+        Ok(_) => println!(
+            "See which PCs are connected directly:\n{}",
+            how_to_run("status")
+        ),
         Err(_) => println!(
             "The server at {gateway} does not offer them yet, so nothing changes until it does."
         ),
@@ -606,6 +632,17 @@ fn status() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn commands_for_both_shells() {
+        let text = how_to_run("status");
+        assert!(text.contains(r#"& ""#), "{text}");
+        assert_eq!(
+            text.matches(r#"\Veil\veil-direct.exe" status"#).count(),
+            2,
+            "{text}"
+        );
+    }
 
     #[test]
     fn dates_are_correct() {

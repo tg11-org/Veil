@@ -2,7 +2,7 @@
 
 `veil-direct` lets the Windows PCs of a Veil group send to each other directly, without the way over the server. It runs next to the normal WireGuard app, which stays as it is. When a direct connection does not work, or stops working, traffic goes over the server as before.
 
-> **Status: 0.1.0, early development.** Tested on a GitHub machine with the real WireGuard app, but not yet between two real homes. Nobody has reviewed the code independently.
+> **Status: 0.1.0, early development.** Tested on a GitHub machine with the real WireGuard app, and once for a short time between two PCs on different home connections. The speed has not been measured. Nobody has reviewed the code independently.
 
 ## Before you turn it on
 
@@ -26,7 +26,13 @@ There is no installer yet. Build the program with `cargo build -p veil-direct --
 | `veil-direct status` | Shows which PCs are connected directly |
 | `veil-direct disable` | Turns it off, and removes the service |
 
+Afterwards, use the copy in `C:\Program Files\Veil`: `& "C:\Program Files\Veil\veil-direct.exe" status` in PowerShell, or the same without `& ` in Command Prompt.
+
 `enable` copies the program to `C:\Program Files\Veil` and adds the Windows service "Veil direct connections". It changes no firewall rule and no setting of the WireGuard app. While it runs, the app shows the other PCs as additional peers.
+
+## If Windows blocks the program
+
+The program is not signed yet, so an antivirus program can block it. `enable` then says so and leaves direct connections off. Do not turn off the antivirus program for it.
 
 ## If a PC stays on the server
 
