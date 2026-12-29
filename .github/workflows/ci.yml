@@ -28,10 +28,29 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt,clippy
           rustup default stable
-      - run: cargo fmt --check
-      - run: cargo clippy --all-targets --locked -- -D warnings
-      - run: cargo test --locked
-      - run: cargo build --release --locked
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+      - run: cargo build --workspace --release --locked
+
+  # With the real WireGuard app. It installs tunnels, so it runs only here.
+  direct-windows:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - run: choco install wireguard --yes --no-progress
+      - run: cargo build -p veil-direct --bins --examples --locked
+      - run: go build -o test.exe .
+        working-directory: direct/tests/windows
+      - run: direct/tests/windows/test.exe target/debug/veil-direct.exe target/debug/examples/test_agent.exe
+        timeout-minutes: 15
 
   website:
     runs-on: ubuntu-24.04

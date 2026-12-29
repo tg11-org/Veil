@@ -6,8 +6,8 @@
 
 ```
 cargo fmt --check
-cargo clippy --all-targets --locked -- -D warnings
-cargo test --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
 ```
 
 When `veilctl` or the component contract changes, also run `integration-tests/umbra.sh`. It needs Docker and a checkout of Veil-Umbra.

@@ -31,6 +31,7 @@ Two results matter most:
 | Traffic leaks while the tunnel connects, fails or stops | Kill switch that is active before the tunnel and stays after a crash | Works |
 | IPv6 leaks | IPv6 is tunneled or blocked | Works |
 | Unknown clients use the gateway or resolver | WireGuard peer keys; Umbra access lists, with loopback as the default | Works |
+| Devices of a group learn each other's internet address | Only with [direct paths](../architecture/direct-paths.md), which are off until turned on for each device | Works |
 | Queries recorded on disk | Query logging is off by default | Works |
 
 The kill switch depends on firewall rules in the kernel. A program with root rights can remove them, and some systems do that when `nftables.service` restarts. `veilctl status` then shows the tunnel as `damaged`. [Cloak](https://github.com/tg11-org/Veil-Cloak/blob/main/docs/design.md) lists its other limits.

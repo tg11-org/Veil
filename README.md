@@ -11,6 +11,7 @@
 | [Cloak](https://github.com/tg11-org/Veil-Cloak) | Client tunnel and kill switch | Full tunnels work on Linux |
 | [Relay](https://github.com/tg11-org/Veil-Relay) | Gateway and routing | Works on Linux |
 | [Mist](https://github.com/tg11-org/Veil-Mist) | Research into traffic analysis resistance | Interface only |
+| [veil-direct](direct/README.md) (this repository) | Direct connections between the Windows PCs of a group | First version, off by default |
 
 Every component can be used alone. None needs a TG11 account, a hosted service or telemetry.
 

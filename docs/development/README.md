@@ -8,15 +8,16 @@ Install a current stable Rust toolchain. Version 0.1.0 was developed with Rust 1
 
 ```
 cargo fmt --check
-cargo clippy --all-targets --locked -- -D warnings
-cargo test --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
 ```
 
-CI runs the same commands on x86-64 and ARM64 Linux. `veilctl` is also tested on Windows. Umbra, Cloak and Relay target Linux.
+CI runs the same commands on x86-64 and ARM64 Linux. `veilctl` is also tested on Windows, and `veil-direct` with the real WireGuard app. Umbra, Cloak and Relay target Linux.
 
 Umbra, Cloak and Relay each have an offline integration suite, `scripts/integration-test.sh`. This repository tests them together, with checkouts of the others next to it:
 
 - `integration-tests/umbra.sh` runs `veilctl` with a real Umbra.
+- `integration-tests/direct-paths/test.sh` tests direct paths between devices with a real Relay.
 - `integration-tests/full-tunnel.sh` installs everything on machines that run systemd, connects, restarts both ends, and checks for leaks.
 
 All of them need Docker, and those with a tunnel also need a kernel with WireGuard. WSL 2 works.

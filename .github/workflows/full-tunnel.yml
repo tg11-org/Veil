@@ -8,6 +8,10 @@ on:
   schedule:
     - cron: "17 4 * * 1"
   workflow_dispatch:
+    inputs:
+      relay:
+        description: Branch of Veil-Relay to test with
+        default: main
 
 permissions:
   contents: read
@@ -33,6 +37,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: tg11-org/Veil-Relay
+          ref: ${{ inputs.relay || 'main' }}
           path: Veil-Relay
           persist-credentials: false
       - uses: actions/checkout@v7
@@ -44,3 +49,20 @@ jobs:
       - run: sudo modprobe wireguard
       - run: Veil/integration-tests/umbra.sh "$PWD/Veil-Umbra"
       - run: Veil/integration-tests/full-tunnel.sh "$PWD"
+
+  direct-paths:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: Veil
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: tg11-org/Veil-Relay
+          ref: ${{ inputs.relay || 'main' }}
+          path: Veil-Relay
+          persist-credentials: false
+      - run: sudo modprobe wireguard
+      - run: Veil/integration-tests/direct-paths/test.sh "$PWD/Veil-Relay"

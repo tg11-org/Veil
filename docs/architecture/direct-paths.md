@@ -1,23 +1,21 @@
 # Direct paths between devices
 
-Status: designed, with a [prototype](../../prototypes/direct-paths/README.md) that works in tests. Not part of any release, and not installed anywhere.
+Status: a first version for [Windows](../../direct/README.md), off by default. It needs [Relay](https://github.com/tg11-org/Veil-Relay/blob/main/docs/deployment.md#let-devices-connect-directly) with `direct` turned on.
 
-Today, a packet from one device of a group to another goes through the gateway, even when both are in the same room. A direct path sends it straight to the other device, as Tailscale does, and uses the gateway only when that fails.
+Normally, a packet from one device of a group to another goes through the gateway, even when both are in the same room. A direct path sends it straight to the other device, as Tailscale does, and uses the gateway only when that fails.
 
-## Is it worth it yet?
+## Who can use it
 
-**Not for daily use yet.** The method works, but it needs a small program on each device, and it only runs on Linux so far. Phones and Windows PCs, which most people would connect, cannot use it.
+It needs a small program on each device. Two or more Windows PCs in one group gain from it. One PC and an iPhone gain nothing.
 
 | Pair | Possible? | What it needs |
 | --- | --- | --- |
-| Linux and Linux | Yes, tested | This work, moved from the prototype into Cloak |
-| Windows and Windows or Linux | Probably, not tested | A Windows version of the program. The WireGuard app can stay, because [its tunnels can be changed while they run](https://git.zx2c4.com/wireguard-windows/tree/docs/enterprise.md) |
+| Windows and Windows | Yes | `veil-direct` on both. The WireGuard app stays, because [its tunnels can be changed while they run](https://git.zx2c4.com/wireguard-windows/tree/docs/enterprise.md) |
+| Linux | Not yet. The same logic passes its tests there | This work, moved into Cloak |
 | iPhone and anything, with the WireGuard app | No, not with a fallback | An iPhone app of our own |
 | iPhone with an app of our own | Yes, in principle | A new app and a paid [Apple developer membership](https://developer.apple.com/forums/thread/816045) |
 
 The gain is speed and delay between two devices, mostly for large copies at home, and less traffic on the server. The gateway also can no longer see that traffic. How much faster it is was not measured. Reaching devices, their names and the groups already work without it.
-
-The Windows client of Phase 4 is therefore the step that makes this useful.
 
 ### Why the iPhone app is not enough
 
@@ -31,6 +29,8 @@ The WireGuard app has a fixed list of peers. One could add the PC as a second pe
 4. **Switching.** When both hear each other, both assign the tunnel address to the direct peer at the same moment. This has to be coordinated: WireGuard drops a packet that comes from a peer that does not own its source address, so one side alone cannot switch.
 5. **Falling back.** Every interval, each side sends a packet. After about three silent intervals, the address goes back to the gateway.
 
+The time between two rounds varies randomly. Otherwise two devices that lose each other would start every new handshake at the same moment, and WireGuard then drops both answers.
+
 Encryption stays WireGuard's, with the keys that the devices already have. Private keys never leave a device.
 
 ## Only the same group
@@ -41,16 +41,18 @@ Today, the gateway enforces groups, because it sees every packet. It does not se
 - A device accepts direct packets only from keys that it was told about, and only from that device's own address.
 - After a change of group, the *other* devices drop the key within one interval. The device that left does not have to cooperate.
 - If the coordinator does not answer for 10 seconds, all direct paths end, because nobody can say who is still in the group.
-- A firewall rule limits direct packets to the device's own tunnel address, as the gateway does. Without it, a group member could try to reach the network behind a device.
+- Direct packets must reach only the device's own tunnel address, as with the gateway. Otherwise a group member could try to reach the network behind a device. Windows ensures this by itself, unless forwarding or "weak host receive" is on for the tunnel. The program checks both before it uses a direct path, and again every 30 seconds.
 
 What becomes weaker:
 
 - Leaving a group takes up to one interval. On the gateway it is immediate.
-- A device whose program was killed keeps its last direct peers until the program starts again. A real version needs a supervisor that cleans up.
+- A device whose program was killed keeps its last direct peers until the program starts again. Windows does that after a second, and the program then removes them.
+- After someone turns on forwarding for the tunnel, up to 30 seconds pass until the program notices.
+- Broadcast and multicast packets of a group member can reach a device directly. The gateway never passes them on.
 
 ## Privacy
 
-Devices of a group learn each other's public address, which tells roughly where someone is, and behind the same router also the local address. Relay deliberately hides this today. It matters when a group has several people. Therefore a device takes part only when it runs the program, and nobody learns the address of one that does not. A real version should ask on each device, and be off by default.
+Devices of a group learn each other's public address, which tells roughly where someone is, and behind the same router also the local address. Relay deliberately hides this today. It matters when a group has several people. Therefore a device takes part only when it runs the program, and nobody learns the address of one that does not. The program explains this, and asks before it turns itself on.
 
 The internet providers of both sides can see that the two addresses exchange packets.
 
@@ -58,15 +60,15 @@ The internet providers of both sides can see that the two addresses exchange pac
 
 - Some networks, mostly mobile and office ones, use a new port for each destination. A direct path to a device behind a similarly strict router then fails, and the gateway stays in use.
 - A direct path needs the gateway. When it is down, direct paths end too.
-- When a direct path breaks, the connection stops until the gateway takes over. That took about 5 seconds in the tests, with a check every second. Checking less often saves energy and makes this longer.
+- When a direct path breaks, the connection stops until the gateway takes over. That took about 10 seconds in the Windows test, with the normal check every 2 seconds. Checking less often saves energy and makes this longer.
 - IPv6 between the devices, port forwarding with UPnP, and several gateways are not covered.
 - Cloak's kill switch allows WireGuard packets only to the gateway. It blocks direct paths today, which is safe. It would need an exception for each approved device, with leak tests.
-- Test packets keep a phone's radio awake. A real version should look for a path only while two devices exchange traffic.
-- Relay has no running process today. The coordinator would be one, reachable by all clients through the tunnel, and needs a security review.
+- Test packets keep a phone's radio awake. On a phone, a program should look for a path only while two devices exchange traffic.
+- The coordinator is a running process on the gateway, reachable by all clients through the tunnel. It needs an independent security review.
 
 ## Steps from here
 
-1. Windows client (Phase 4), because most devices would use it.
-2. Move the coordinator into Relay as an optional service, and the agent into the clients, off by default. Add the exceptions to Cloak's kill switch.
-3. Look for paths only on demand, and measure the speed on real networks.
+1. Try it between two real homes, and measure the speed.
+2. An installer, and a signature so that Windows trusts the program.
+3. Move the agent into Cloak for Linux, with exceptions in its kill switch.
 4. Decide about an iPhone app. Until then, iPhones use the gateway.
