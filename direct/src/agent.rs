@@ -147,27 +147,30 @@ impl<S: System> Agent<S> {
         };
         self.reconcile(&peers)?;
         self.listen(&peers)?;
-        let answer = self.ask();
-        let now = self.system.now();
-        match &answer {
+        let followed = match self.ask() {
             Ok(answer) => {
-                self.last_answer = Some(now);
                 if answer.interval.is_finite() {
                     let seconds = answer.interval.clamp(0.5, 30.0);
                     self.interval = Duration::from_secs_f64(seconds);
                 }
-                self.follow(answer, &peers)?;
+                self.follow(&answer, &peers)
             }
-            Err(_) => {
-                let lease = LEASE.max(4 * self.interval);
-                if self.last_answer.is_none_or(|last| now - last > lease) {
-                    self.remove_all()?;
-                }
+            Err(error) => Err(error),
+        };
+        // An answer that could not be carried out counts as none. Otherwise a
+        // device that left the group could keep its direct path.
+        let now = self.system.now();
+        if followed.is_ok() {
+            self.last_answer = Some(now);
+        } else {
+            let lease = LEASE.max(4 * self.interval);
+            if self.last_answer.is_none_or(|last| now - last > lease) {
+                self.remove_all()?;
             }
         }
         self.send()?;
         self.save()?;
-        answer.map(drop)
+        followed
     }
 
     /// Removes peers that an earlier run left behind, and notices when the
