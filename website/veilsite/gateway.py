@@ -15,7 +15,7 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Any, Optional
 
-PUBLIC_KEY = re.compile(r"^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$")
+PUBLIC_KEY = re.compile(r"^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=\Z")
 GROUP = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}\Z")
 HOSTNAME = re.compile(r"^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?\Z")
 PEER_PREFIX = "web-"
@@ -56,7 +56,9 @@ class NewPeer:
 
 
 class Gateway:
-    def __init__(self, socket_path: str, timeout: float = 30):
+    # Longer than the helper waits for veilrelay. Otherwise a slow change could
+    # still happen after the site reported that it failed.
+    def __init__(self, socket_path: str, timeout: float = 75):
         self.socket_path = socket_path
         self.timeout = timeout
 

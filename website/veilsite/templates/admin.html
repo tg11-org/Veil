@@ -106,7 +106,7 @@
         <h3>{{ j.name }} <span class="badge {{ {'pending':'pending','approved':'ok'}.get(j.state, 'no') }}">{{ j.state }}</span></h3>
         <span class="muted small">#{{ j.id }} · {{ j.created_at[:16].replace('T', ' ') }} UTC</span>
       </div>
-      <p class="small">{% if j.email %}<a href="mailto:{{ j.email }}">{{ j.email }}</a> · {% endif %}{{ j.device }} · {% if j.ip == "admin" %}added on this page{% else %}from {{ j.ip }}{% endif %}</p>
+      <p class="small">{% if j.email %}<a href="mailto:{{ j.email | urlencode | replace("%40", "@") }}">{{ j.email }}</a> · {% endif %}{{ j.device }} · {% if j.ip == "admin" %}added on this page{% else %}from {{ j.ip }}{% endif %}</p>
       <blockquote>{{ j.reason }}</blockquote>
       <p class="small">Public key: {% if j.public_key %}<span class="mono">{{ j.public_key }}</span>{% else %}<span class="muted">made when they open their link</span>{% endif %}</p>
       {% if j.state == "pending" %}
@@ -131,6 +131,10 @@
         <form class="row" method="post" action="/admin/requests/{{ j.id }}/revoke"><input type="hidden" name="csrf" value="{{ csrf }}"><label class="inline"><input type="checkbox" name="confirm" value="yes" required> Confirm</label> <button class="button danger" type="submit">Remove access</button></form>
       {% else %}
         <p class="small muted">{{ j.state | capitalize }} by {{ j.decided_by }} on {{ (j.decided_at or '')[:10] }}.</p>
+        {% if j.id in left_behind %}
+        <div class="errors" role="alert"><p>This device is still on the gateway, although it should not have access.</p></div>
+        <form class="row" method="post" action="/admin/requests/{{ j.id }}/revoke"><input type="hidden" name="csrf" value="{{ csrf }}"><label class="inline"><input type="checkbox" name="confirm" value="yes" required> Confirm</label> <button class="button danger" type="submit">Remove access</button></form>
+        {% endif %}
       {% endif %}
     </article>
   {% else %}

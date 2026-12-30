@@ -82,7 +82,8 @@ icon is for that site.
 - This is the website in its own window. The VPN itself still runs in the
   WireGuard app.
 - The iPhone copies the cookies once, when the icon is made. After that the app
-  and Safari are separate, so sign in and sign out in each of them.
+  and Safari are separate, so sign in to each of them. Signing out also ends
+  the sign-in that was copied, but not one that you started separately.
 - A device cannot be set up inside the app. The secret key lives in one open
   page, and a phone may close the app when the person switches to WireGuard.
   The page asks them to open the link in the browser instead.

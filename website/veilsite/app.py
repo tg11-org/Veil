@@ -7,6 +7,7 @@ import ipaddress
 import mimetypes
 import re
 import secrets
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -37,6 +38,7 @@ BAD_HOSTNAME = ("A device name is 1 to 32 lowercase letters, digits or hyphens, 
                 "end with a hyphen.")
 # Far more than the largest form needs.
 MAX_BODY = 64 * 1024
+SESSION_SECONDS = 12 * 3600
 EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]+\.[^@\s]{2,}$")
 
 SECURITY_HEADERS = {
@@ -138,7 +140,7 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
         SessionMiddleware,
         secret_key=settings.secret_key,
         session_cookie="veil_session",
-        max_age=12 * 3600,
+        max_age=SESSION_SECONDS,
         same_site="lax",
         https_only=settings.base_url.startswith("https://"),
     )
@@ -150,6 +152,9 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
     database = dbmod.Database(settings.database)
     gateway = gateway or Gateway(settings.gateway_socket)
     oidc = oidc or OidcClient(settings)
+    # Without this, requests at the same moment would all pass the limits.
+    # Enough because the site runs as one process.
+    join_lock = threading.Lock()
     form_signer = URLSafeTimedSerializer(settings.secret_key, salt="join-form")
 
     @app.middleware("http")
@@ -214,24 +219,29 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
         if not 1 <= len(form["reason"]) <= 1000:
             errors.append("Tell us in a few words why you want to join (at most 1000 characters).")
         sender = network(client_ip(request))
-        if not errors:
-            if database.recent_from_ip(sender) >= settings.requests_per_ip_per_hour:
-                errors.append("Too many requests from your network. Please try again in an hour.")
-            elif database.open_count() >= settings.max_open_requests:
-                errors.append("We cannot take new requests right now. Please try again later.")
-            elif database.pending_with_email(form["email"]):
-                errors.append("A request with this email address is already waiting. "
-                              "Use the link you saved to check on it.")
+        with join_lock:
+            if not errors:
+                errors = over_limit(sender, form["email"])
+            if not errors:
+                _, token = database.create(
+                    name=form["name"], email=form["email"], device=form["device"],
+                    reason=form["reason"], public_key=None, ip=sender,
+                )
         if errors:
             return page(request, "index.html", status_code=400, devices=DEVICES, form=form,
                         stamp=form_signer.dumps("join"), errors=errors)
-
-        _, token = database.create(
-            name=form["name"], email=form["email"], device=form["device"],
-            reason=form["reason"], public_key=None, ip=sender,
-        )
         request.session["flash"] = "Your request was sent. Save this page's address to check on it."
         return RedirectResponse(f"/status/{token}", status_code=303)
+
+    def over_limit(sender: str, email: str) -> list[str]:
+        if database.recent_from_ip(sender) >= settings.requests_per_ip_per_hour:
+            return ["Too many requests from your network. Please try again in an hour."]
+        if database.open_count() >= settings.max_open_requests:
+            return ["We cannot take new requests right now. Please try again later."]
+        if database.pending_with_email(email):
+            return ["A request with this email address is already waiting. "
+                    "Use the link you saved to check on it."]
+        return []
 
     def find(token: str) -> Optional[dbmod.Request]:
         return database.by_token(token) if re.fullmatch(r"[A-Za-z0-9_-]{20,64}", token) else None
@@ -282,21 +292,30 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
             except GatewayError:
                 pass  # The device works without its name, and the admin can set it again.
 
-    def disconnect(join: dbmod.Request) -> dict[str, Any]:
+    def disconnect(join: dbmod.Request, *, keep_settings: bool = False) -> dict[str, Any]:
         """Take the device of a request off the gateway, if it is there.
         Returns what the gateway knew about it."""
         name = join.peer_name or peer_name(join.id, join.name)
-        for peer in gateway.status().get("peers", []):
+        status = gateway.status()
+        for peer in status.get("peers", []):
             if peer["name"] == name:
                 gateway.remove(name)
                 return peer
+        if status.get("state") != "running":
+            # It then lists no clients at all, so a missing one means nothing.
+            if keep_settings:
+                raise GatewayError("the gateway is not running properly, so the device's group "
+                                   "and name cannot be read")
+            if join.public_key:
+                gateway.remove(name)
         return {}
 
     # ----------------------------------------------------------------- admin
 
     def admin_or_none(request: Request) -> Optional[dict[str, str]]:
         admin = request.session.get("admin")
-        if admin and admin.get("sub") in settings.admin_subs:
+        if (admin and admin.get("sub") in settings.admin_subs
+                and database.session_active(request.session.get("sid", ""))):
             return admin
         return None
 
@@ -329,7 +348,9 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
             request.session.clear()
             return page(request, "message.html", status_code=403, title="No access",
                         body="This TG11 account cannot manage Veil.")
+        database.end_session(request.session.get("sid", ""))
         request.session.clear()
+        request.session["sid"] = database.start_session(SESSION_SECONDS)
         request.session["admin"] = {
             "sub": user["sub"],
             "name": user.get("preferred_username") or user.get("name") or "admin",
@@ -340,6 +361,8 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
     @app.post("/admin/logout")
     def logout(request: Request, csrf: str = Form("")):
         if check_csrf(request, csrf):
+            # Clearing the cookie alone would leave copies of it working.
+            database.end_session(request.session.get("sid", ""))
             request.session.clear()
         return RedirectResponse("/", status_code=303)
 
@@ -355,9 +378,14 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
         joins = database.all()
         by_peer = {join.peer_name: join for join in joins if join.peer_name}
         groups = members(gateway_status or {})
+        on_gateway = {peer["name"] for peer in (gateway_status or {}).get("peers", [])}
+        # Should never happen, but nobody would notice it otherwise.
+        left_behind = {join.id for join in joins if join.state in {"denied", "revoked"}
+                       and (join.peer_name or peer_name(join.id, join.name)) in on_gateway}
         return page(request, "admin.html", admin=admin, csrf=request.session.get("csrf"),
                     gateway=gateway_status, gateway_error=gateway_error, joins=joins,
                     by_peer=by_peer, groups=groups, devices=DEVICES,
+                    left_behind=left_behind,
                     hostnames={p["name"]: p.get("hostname") or ""
                                for p in (gateway_status or {}).get("peers", [])})
 
@@ -538,7 +566,7 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
                 request.session["flash"] = "Tick the box to confirm setting up again."
             else:
                 try:
-                    old = disconnect(join)
+                    old = disconnect(join, keep_settings=True)
                 except GatewayError as failure:
                     request.session["flash"] = (
                         f"The gateway did not remove the old device: {failure}")
@@ -549,7 +577,7 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
                     request.session["flash"] = (
                         f"{join.name} can set up a device again with this new link (the old one "
                         f"no longer works): {settings.base_url}/status/{token}")
-        elif action == "revoke" and join.state == "approved":
+        elif action == "revoke" and join.state in {"approved", "denied", "revoked"}:
             if confirm != "yes":
                 request.session["flash"] = "Tick the box to confirm removing access."
             else:

@@ -649,3 +649,83 @@ def test_settings_link_has_no_manifest(env):
     page = client.get(join(client).headers["location"])
     assert manifest(client, page) is None
     assert page.headers["cache-control"] == "no-store"
+
+
+@pytest.mark.parametrize("state", ["damaged", "stopped"])
+def test_access_is_removed_while_the_gateway_does_not_run(env, state):
+    """Relay then reports no clients, also not those that it still has."""
+    client, gateway, _ = env
+    csrf = login(client)
+    link = link_in(add(client, csrf).text)
+    set_up(client, link)
+    healthy, gateway.status = gateway.status, lambda: {"state": state, "peers": []}
+
+    def act(action):
+        return client.post(f"/admin/requests/1/{action}", data={"csrf": csrf, "confirm": "yes"},
+                           follow_redirects=True).text
+
+    assert "did not remove the old device" in act("reset") and gateway.peers
+    healthy_remove, gateway.remove = gateway.remove, lambda name: gateway.boom()
+    gateway.boom = lambda: (_ for _ in ()).throw(GatewayError("no interface"))
+    assert "did not remove Phone" in act("revoke") and gateway.peers
+    assert "Your device" in client.get(link).text and "Access ended" not in client.get(link).text
+    gateway.remove = healthy_remove
+    assert "Removed Phone" in act("revoke") and not gateway.peers
+    gateway.status = healthy
+    # A device that never used its link is not on the gateway.
+    add(client, csrf)
+    gateway.status = lambda: {"state": state, "peers": []}
+    assert "Removed Phone" in client.post(
+        "/admin/requests/2/revoke", data={"csrf": csrf, "confirm": "yes"}, follow_redirects=True).text
+
+
+def test_a_device_left_on_the_gateway_is_shown_and_can_be_removed(env):
+    client, gateway, _ = env
+    csrf = login(client)
+    link = link_in(add(client, csrf).text)
+    set_up(client, link)
+    client.post("/admin/requests/1/revoke", data={"csrf": csrf, "confirm": "yes"})
+    assert "still on the gateway" not in client.get("/admin").text
+    gateway.peers["web-1-phone"] = KEY
+    assert "still on the gateway" in client.get("/admin").text
+    client.post("/admin/requests/1/revoke", data={"csrf": csrf, "confirm": "yes"})
+    assert not gateway.peers and "still on the gateway" not in client.get("/admin").text
+
+
+def test_signing_out_ends_copies_of_the_cookie(env):
+    client, _, _ = env
+    csrf = login(client)
+    copy = {"cookie": f"veil_session={client.cookies.get('veil_session')}"}
+    client.post("/admin/logout", data={"csrf": csrf})
+    client.cookies.clear()
+    assert client.get("/admin", headers=copy, follow_redirects=False).status_code == 303
+    r = client.post("/admin/devices", headers=copy, data={"csrf": csrf, "name": "x", "device": "Other"})
+    assert r.status_code == 403
+
+
+def test_join_limit_holds_for_requests_at_the_same_moment(env):
+    client, _, _ = env
+    signed, codes = stamp(client), []
+
+    def send(number):
+        codes.append(join(client, email=f"d{number}@example.com", stamp=signed).status_code)
+
+    threads = [threading.Thread(target=send, args=(n,)) for n in range(20)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert codes.count(303) == 3 and codes.count(400) == 17
+
+
+def test_email_cannot_add_fields_to_the_admins_mail(env):
+    client, _, _ = env
+    join(client, email="a@b.com?bcc=x@y.example")
+    login(client)
+    page = client.get("/admin").text
+    assert 'href="mailto:a@b.com%3Fbcc%3Dx' in page or "mailto:a@b.com?" not in page
+
+
+def test_site_waits_longer_than_the_helper():
+    helper = (Path(__file__).parents[1] / "helper" / "veilsite-gateway").read_text()
+    assert Gateway("x").timeout > int(re.search(r"timeout=(\d+)", helper).group(1))

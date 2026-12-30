@@ -32,6 +32,10 @@ CREATE TABLE IF NOT EXISTS requests (
     setup_hostname TEXT
 );
 CREATE INDEX IF NOT EXISTS requests_ip_created ON requests (ip, created_at);
+CREATE TABLE IF NOT EXISTS sessions (
+    id_hash TEXT PRIMARY KEY,
+    expires_at TEXT NOT NULL
+);
 """
 
 
@@ -248,6 +252,26 @@ class Database:
     def delete(self, request_id: int) -> None:
         with self._connect() as db:
             db.execute("DELETE FROM requests WHERE id = ?", (request_id,))
+
+    def start_session(self, seconds: int) -> str:
+        """Remember that an admin signed in. Returns the secret id."""
+        session = secrets.token_urlsafe(24)
+        expires = datetime.now(timezone.utc) + timedelta(seconds=seconds)
+        with self._connect() as db:
+            db.execute("DELETE FROM sessions WHERE expires_at <= ?", (now(),))
+            db.execute("INSERT INTO sessions (id_hash, expires_at) VALUES (?, ?)",
+                       (token_hash(session), expires.replace(microsecond=0).isoformat()))
+        return session
+
+    def session_active(self, session: str) -> bool:
+        with self._connect() as db:
+            row = db.execute("SELECT 1 FROM sessions WHERE id_hash = ? AND expires_at > ?",
+                             (token_hash(session), now())).fetchone()
+        return row is not None
+
+    def end_session(self, session: str) -> None:
+        with self._connect() as db:
+            db.execute("DELETE FROM sessions WHERE id_hash = ?", (token_hash(session),))
 
     def new_token(self, request_id: int) -> str:
         """Replace the status link. The old link stops working."""
