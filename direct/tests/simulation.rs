@@ -30,6 +30,8 @@ fn net(text: &str) -> Net {
 struct Tunnel {
     up: bool,
     isolated: bool,
+    /// Windows does not say which addresses the tunnel has.
+    addresses_unknown: bool,
     peers: BTreeMap<String, Peer>,
     saved: State,
     heard: BTreeSet<String>,
@@ -116,6 +118,9 @@ impl System for Simulated {
 
     fn own_addresses(&mut self) -> Result<Vec<IpAddr>> {
         let world = self.world.borrow();
+        if world.tunnels[self.number].addresses_unknown {
+            bail!("cannot read the network addresses");
+        }
         Ok(world.addresses[self.number]
             .iter()
             .filter_map(Net::single)
@@ -317,6 +322,22 @@ fn ends_without_the_group_or_the_gateway() {
         test.world.borrow().tunnels[0].log.len(),
         3,
         "each problem is logged once"
+    );
+}
+
+#[test]
+fn ends_when_answers_cannot_be_followed() {
+    let mut test = Test::new();
+    test.wait(20);
+    assert!(test.both());
+    test.change(|world| {
+        world.tunnels[0].addresses_unknown = true;
+        world.same_group = false;
+    });
+    test.wait(16);
+    assert!(
+        test.only_gateway(0),
+        "a removed device kept its direct path"
     );
 }
 

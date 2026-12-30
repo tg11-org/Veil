@@ -25,10 +25,10 @@ import subprocess
 import sys
 
 VEILRELAY = "/usr/bin/veilrelay"
-NAME = re.compile(r"^web-[0-9]{1,9}(-[a-z0-9]+)*$")
+NAME = re.compile(r"^web-[0-9]{1,9}(-[a-z0-9]+)*\Z")
 # Also clients added by hand. Cannot start with "-", so it is never an option.
 ANY_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}\Z")
-PUBLIC_KEY = re.compile(r"^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$")
+PUBLIC_KEY = re.compile(r"^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=\Z")
 GROUP = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}\Z")
 HOSTNAME = re.compile(r"^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?\Z")
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"}

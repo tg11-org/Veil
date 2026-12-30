@@ -19,6 +19,10 @@ This project follows [Semantic Versioning](https://semver.org).
 
 ### Security
 
+- "Remove access" on the website reported success without removing the device while the gateway was stopped or damaged. It now removes the device or says that it could not. The admin page also warns about a device that is still on the gateway without having access.
+- Signing out of the admin page also ends copies of the sign-in cookie. Everyone has to sign in once after the update.
+- Join requests sent at the same moment no longer pass the limit for each network.
+- `veil-direct` goes back to the gateway when it cannot carry out the gateway's answers, not only when there are none.
 - Website: updated FastAPI, Starlette, Uvicorn and python-multipart. The site also refuses requests larger than 64 KB.
 
 ### Fixed
