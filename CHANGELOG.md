@@ -16,6 +16,7 @@ This project follows [Semantic Versioning](https://semver.org).
 - Device groups on the website's admin page: create, rename and delete groups, and move devices between them.
 - [Direct connections between Windows PCs](direct/README.md) of the same group, next to the WireGuard app. Off until someone turns it on, on each PC and on the gateway.
 - `deploy/backup/`: a daily backup of a gateway and its website, with steps to restore it.
+- `veil-restore` and [a guide](deploy/backup/RESTORE.md) to replace a lost gateway. Devices keep their settings. `integration-tests/restore.sh` practises it with made-up data.
 
 ### Security
 
@@ -27,6 +28,7 @@ This project follows [Semantic Versioning](https://semver.org).
 
 ### Fixed
 
+- `veil-backup` reports a failure when the website's database is missing, instead of leaving it out silently.
 - Website: the limit for join requests counts a whole IPv6 /64 network as one sender, and the admin page always lists every device that has access.
 
 ### Changed

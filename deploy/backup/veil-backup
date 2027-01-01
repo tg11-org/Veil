@@ -15,8 +15,10 @@ trap 'rm -rf "$work"' EXIT
 
 cd "$root"
 paths=()
+# The last line is only for looking things up.
 for path in etc/veilrelay etc/veil-umbra etc/veilsite \
-  etc/ufw/before.rules etc/ufw/before6.rules etc/ufw/user.rules etc/ufw/user6.rules; do
+  etc/ufw/before.rules etc/ufw/before6.rules etc/ufw/user.rules etc/ufw/user6.rules \
+  etc/apparmor.d/local/usr.sbin.unbound etc/systemd/system/veil*.d; do
   [ ! -e "$path" ] || paths+=("$path")
 done
 # Without the gateway's key, every client has to be set up again.
@@ -47,3 +49,9 @@ mv "$work/$name" "$target/$name"
 # Only the oldest files of this program, and only after a successful backup.
 find "$target" -maxdepth 1 -type f -name 'veil-*.tar.gz' | sort -r | tail -n "+$((keep + 1))" | xargs -r rm --
 echo "saved $target/$name"
+
+# After the gateway's key is safe, but still a failure that somebody sees.
+if [ -e etc/veilsite/env ] && [ ! -e "$database" ]; then
+  echo "veil-backup: the website's database is missing, so its requests were not saved" >&2
+  exit 1
+fi

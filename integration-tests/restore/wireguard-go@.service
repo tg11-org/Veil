@@ -1,0 +1,5 @@
+# WireGuard without kernel support, see ip-without-wireguard.
+[Service]
+Type=forking
+# The name of the program depends on the distribution.
+ExecStart=/bin/sh -c 'exec "$$(command -v wireguard-go || command -v wireguard)" %i'
