@@ -13,13 +13,15 @@ an admin page for the TG11 gateway.
   `veilrelay status`, lists requests to approve or deny, can add a device
   without a request, creates and manages groups of devices, makes a
   new settings link, lets someone set up a device again, and removes access.
+- **Health** (`/admin/health`): whether the gateway, the name service and the
+  daily backup work, and when each device was last connected. See "Health".
 
 ## How it is put together
 
 | Part | Runs as | What it does |
 | --- | --- | --- |
 | `veilsite.service` | `veilsite` | FastAPI app on 127.0.0.1:8796, behind Apache. SQLite in `/var/lib/veilsite`. Hardened, with no rights on the gateway. No access log, because status links carry a secret. |
-| `veilsite-gateway.socket` + `@.service` | root | Takes one JSON command per connection on `/run/veilsite-gateway.sock` (group `veilsite`) and runs `veilrelay`. Accepts only `status`, and `peer add` / `peer remove` for clients named `web-*`, so it can never remove clients added by hand or change their keys. It can change the group and the hostname of every client. |
+| `veilsite-gateway.socket` + `@.service` | root | Takes one JSON command per connection on `/run/veilsite-gateway.sock` (group `veilsite`) and runs `veilrelay`. Accepts only `status`, `health` (read-only checks), and `peer add` / `peer remove` for clients named `web-*`, so it can never remove clients added by hand or change their keys. It can change the group and the hostname of every client. |
 | `deploy/apache/veil.tg11.org.conf` | Apache | TLS with the Cloudflare origin certificate, reverse proxy. Status links are left out of the access log. |
 
 Spam protection on the form: a hidden trap field, a signed time stamp (too
@@ -115,6 +117,33 @@ group then find it as `phone.veil`. Relay stores the names and Umbra answers
 them; see "Device names" in Umbra's deployment guide for the setup. Update
 Relay and Umbra before this site. `VEILSITE_DEVICE_ZONE` has to match
 `device_names.zone` in `umbra.toml`.
+
+## Health
+
+`/admin` starts with one line that says whether anything is wrong, and links to
+`/admin/health` for the details. Each check happens when a page is opened.
+Nothing is stored and nobody is notified, so the site cannot tell what happened
+earlier, or report that the whole server is down.
+
+| Check | How | A problem when |
+| --- | --- | --- |
+| Gateway | `veilrelay status` | it is stopped or damaged |
+| Name service | `veil-umbra status`, then one lookup of `example.com` | it is stopped, or the lookup fails |
+| Backup | the newest `veil-*.tar.gz` in `/var/backups/veil`, and the systemd units | there is none, it is older than 30 hours, the last run failed, or the timer is off |
+| Device names, direct connections | the systemd units, if they are set to start | the unit does not run |
+| After a restart | the systemd units | the gateway, the name service or the backup timer would not start |
+| Access | the site's database and `veilrelay status` | a device without access is still on the gateway |
+
+What could not be checked is shown as unknown. Copies of the backup on other
+computers cannot be seen from the server.
+
+The devices' times and amounts of data come from WireGuard and start at zero
+when the gateway starts. WireGuard counts bytes and does not know what they
+were. The page shows no addresses or names that a device looked up or visited.
+
+The checks are in the gateway helper, so update
+`/usr/local/lib/veilsite/veilsite-gateway` together with the site. With an older
+helper, the page says that it could not check.
 
 ## Install on tg11
 
