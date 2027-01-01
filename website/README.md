@@ -8,6 +8,10 @@ an admin page for the TG11 gateway.
   sets up the device: one button gives a QR code, a `veil.conf` file and the
   settings as text. The private key is made in the browser; see "Setting up a
   device".
+- **Help** (`/help`): the setup steps for each kind of device, and what to do
+  about common problems. The settings link shows the same texts, from
+  `templates/_help.html`. Button names there are those of the official
+  WireGuard apps, so check them when an app changes.
 - **Admin** (`/admin`): sign in with TG11 Accounts. Only the account ids in
   `VEILSITE_ADMIN_SUBS` get in. It shows the gateway's state and clients from
   `veilrelay status`, lists requests to approve or deny, can add a device
@@ -37,6 +41,11 @@ web traffic from Cloudflare), one open request per email address, and at most
 3. The site adds that key to the gateway, in the group the admin chose, and
    answers with the address. The page puts the private key into the settings
    and draws the QR code, all in the browser.
+
+The site sends no email. People have to open their link again to see that they
+were approved, so tell them. The database has only a hash of each link, so a
+lost link cannot be looked up; "Make a new settings link" replaces it once the
+request is approved.
 
 The private key is never sent to the server or stored there. It stays in that
 one browser tab (`sessionStorage`), so it survives a reload, and is gone when
