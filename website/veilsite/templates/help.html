@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% import "_help.html" as help %}
+{% block title %}Help · Veil{% endblock %}
+{% block content %}
+<section>
+  <h1>Help</h1>
+  <p class="lead">How to set up Veil on your device, and what to do when it does not work.</p>
+</section>
+
+<section id="setup">
+  <h2>Set up your device</h2>
+  <p>You need your private settings link. You get it when you <a href="/#join">request to join</a>, or from the person who adds you. It works once your request is approved. Choose your device:</p>
+  <div class="help">
+  {% for d in devices %}
+    <details>
+      <summary>{{ d | device }}</summary>
+      <ol class="steps">
+        <li>{{ help.get_app(d) }}</li>
+        <li>Open your settings link in your usual browser{% if d in phones %}. A computer is easiest, so that you can scan its screen{% endif %}. Press <strong>Show my QR code and settings</strong>, and keep that page open until you are done.</li>
+        {{ help.add_steps(d) }}
+      </ol>
+    </details>
+  {% endfor %}
+  </div>
+  <p class="muted small">If you downloaded veil.conf, delete the file once Veil works. It contains your secret key.</p>
+</section>
+
+<section id="problems">
+  <h2>If something goes wrong</h2>
+  {{ help.problems() }}
+</section>
+{% endblock %}

@@ -31,6 +31,8 @@ HERE = Path(__file__).parent
 # Some systems call these text/plain, and browsers then refuse to run them.
 mimetypes.add_type("text/javascript", ".js")
 DEVICES = ["iPhone or iPad", "Android", "macOS", "Windows", "Linux", "Other"]
+PHONES = ["iPhone or iPad", "Android"]
+COMPUTERS = ["macOS", "Windows", "Linux"]
 BAD_GROUP = ("A group name is 1 to 32 lowercase letters, digits or hyphens, and cannot start "
              "with a hyphen.")
 BAD_KEY = "That is not a WireGuard public key. It is 44 characters and ends in =."
@@ -148,7 +150,10 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
     templates = Jinja2Templates(directory=HERE / "templates")
     templates.env.filters["size"] = human_size
     templates.env.filters["ago"] = human_ago
+    templates.env.filters["device"] = lambda name: {"macOS": "Mac"}.get(name, name)
     templates.env.globals["version"] = static_version()
+    templates.env.globals["phones"] = PHONES
+    templates.env.globals["computers"] = COMPUTERS
     database = dbmod.Database(settings.database)
     gateway = gateway or Gateway(settings.gateway_socket)
     oidc = oidc or OidcClient(settings)
@@ -184,6 +189,10 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
     def home(request: Request):
         return page(request, "index.html", devices=DEVICES, form={},
                     stamp=form_signer.dumps("join"), errors=[])
+
+    @app.get("/help", response_class=HTMLResponse)
+    def help_page(request: Request):
+        return page(request, "help.html", devices=DEVICES)
 
     @app.post("/request", response_class=HTMLResponse)
     def submit(
@@ -230,7 +239,7 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
         if errors:
             return page(request, "index.html", status_code=400, devices=DEVICES, form=form,
                         stamp=form_signer.dumps("join"), errors=errors)
-        request.session["flash"] = "Your request was sent. Save this page's address to check on it."
+        request.session["flash"] = "Your request was sent. Now save the link to this page."
         return RedirectResponse(f"/status/{token}", status_code=303)
 
     def over_limit(sender: str, email: str) -> list[str]:
@@ -240,7 +249,8 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
             return ["We cannot take new requests right now. Please try again later."]
         if database.pending_with_email(email):
             return ["A request with this email address is already waiting. "
-                    "Use the link you saved to check on it."]
+                    "Use the link you saved to check on it. If you lost it, ask the person who "
+                    "told you about Veil. They can send you a new link once they approve you."]
         return []
 
     def find(token: str) -> Optional[dbmod.Request]:
@@ -250,9 +260,11 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
     def status(request: Request, token: str):
         join = find(token)
         if join is None:
-            return page(request, "message.html", status_code=404, title="Not found",
-                        body="There is no request at this address.")
-        return page(request, "status.html", join=join, token=token, errors=[])
+            return page(request, "message.html", status_code=404, title="This link does not work",
+                        body="Check that you copied the whole link. If you were sent a newer one, "
+                             "use that, because it replaces the old one. Otherwise, ask the person "
+                             "who gave you access to Veil for a new link.")
+        return page(request, "status.html", join=join, token=token, devices=DEVICES, errors=[])
 
     @app.post("/status/{token}/key", response_class=HTMLResponse)
     def add_key(request: Request, token: str, public_key: str = Form("")):
@@ -273,10 +285,10 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
             except GatewayError:
                 database.unclaim(join.id, key)
                 error = ("The gateway could not add this device. Try again in a few minutes. If it "
-                         "keeps happening, tell the person who sent you this link.")
+                         "keeps happening, tell the person who gave you access.")
         if error:
             return page(request, "status.html", status_code=400, join=database.get(join.id),
-                        token=token, errors=[error])
+                        token=token, devices=DEVICES, errors=[error])
         return back
 
     def connect(join: dbmod.Request, key: str) -> None:
@@ -540,7 +552,7 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
                 database.accept(join.id, by=who, group=group or None)
                 request.session["flash"] = (
                     f"Approved {join.name}. They can now set up their device on their status "
-                    "page.")
+                    "page. The site does not email them, so let them know.")
             else:
                 name = peer_name(join.id, join.name)
                 try:

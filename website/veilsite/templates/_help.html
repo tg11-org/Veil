@@ -1,0 +1,76 @@
+{# Shared by the help page and the settings link. The names of buttons are
+   those in the official WireGuard apps. #}
+
+{% macro get_app(device) -%}
+{% if device == "iPhone or iPad" %}Install <a href="https://apps.apple.com/app/wireguard/id1441195209">WireGuard from the App Store</a>.
+{%- elif device == "Android" %}Install <a href="https://play.google.com/store/apps/details?id=com.wireguard.android">WireGuard from Google Play</a>.
+{%- elif device == "macOS" %}Install <a href="https://apps.apple.com/app/wireguard/id1451685025">WireGuard from the Mac App Store</a>.
+{%- elif device == "Windows" %}Download and run the <a href="https://download.wireguard.com/windows-client/wireguard-installer.exe">WireGuard installer</a>.
+{%- elif device == "Linux" %}Install WireGuard from your distribution; <a href="https://www.wireguard.com/install/">its website</a> lists the package names.
+{%- else %}Find WireGuard for your device on <a href="https://www.wireguard.com/install/">its website</a>.
+{%- endif %} It is free.
+{%- endmacro %}
+
+{# What to do once the QR code and the file are on the screen. #}
+{% macro add_steps(device) -%}
+{% if device == "iPhone or iPad" %}
+<li>In WireGuard, tap <strong>+</strong>, then <strong>Create from QR code</strong>, and point the camera at the code. Name it <strong>veil</strong>.</li>
+<li>Is this the only screen you have? Tap <strong>Download veil.conf</strong> instead. Then, in WireGuard, tap <strong>+</strong>, then <strong>Create from file or archive</strong>, and pick veil.conf in Downloads.</li>
+<li>If the phone or tablet asks to add a VPN configuration, allow it.</li>
+<li>Turn on the switch next to <strong>veil</strong>.</li>
+{% elif device == "Android" %}
+<li>In WireGuard, tap <strong>+</strong>, then <strong>Scan from QR code</strong>, and point the camera at the code. Name it <strong>veil</strong>.</li>
+<li>Is this the only screen you have? Tap <strong>Download veil.conf</strong> instead. Then, in WireGuard, tap <strong>+</strong>, then <strong>Import from file or archive</strong>, and pick veil.conf in Downloads.</li>
+<li>Turn on the switch next to <strong>veil</strong>. If Android asks to allow a VPN connection, accept.</li>
+{% elif device == "macOS" %}
+<li>Press <strong>Download veil.conf</strong>.</li>
+<li>In WireGuard, choose <strong>Import tunnel(s) from file</strong> and pick veil.conf in Downloads. If the Mac asks to add a VPN configuration, allow it.</li>
+<li>Select <strong>veil</strong> in the list and press <strong>Activate</strong>.</li>
+{% elif device == "Windows" %}
+<li>Press <strong>Download veil.conf</strong>.</li>
+<li>In WireGuard, choose <strong>Import tunnel(s) from file</strong> and pick veil.conf in Downloads. Windows may ask for an administrator.</li>
+<li>Select <strong>veil</strong> in the list and press <strong>Activate</strong>.</li>
+{% elif device == "Linux" %}
+<li>Press <strong>Download veil.conf</strong>.</li>
+<li>In a terminal, in the folder with the file, run <code>sudo install -m 600 veil.conf /etc/wireguard/veil.conf</code></li>
+<li>Switch it on with <code>sudo wg-quick up veil</code>, and off with <code>sudo wg-quick down veil</code>. If it says that <code>resolvconf</code> is missing, install a package that provides it, such as openresolv.</li>
+{% else %}
+<li>In your WireGuard app, scan the QR code, or press <strong>Download veil.conf</strong> and import that file.</li>
+<li>Switch the new tunnel on.</li>
+{% endif %}
+{%- endmacro %}
+
+{% macro problems() %}
+<div class="help">
+  <details>
+    <summary>WireGuard says it is active, but nothing loads</summary>
+    <p>WireGuard says “Active” as soon as you switch it on, even when the gateway does not answer. Try these in order:</p>
+    <ol class="steps">
+      <li>Switch the tunnel off. If pages still do not load, the problem is your internet connection and not Veil.</li>
+      <li>On Wi-Fi with a sign-in page, such as in a hotel, sign in while the tunnel is off. Then switch it on.</li>
+      <li>Try another network, such as mobile data instead of Wi-Fi. If Veil works there, the first network probably blocks it.</li>
+      <li>Switch the tunnel off and open your settings link. If it says that your access has ended, or the link no longer works, your device may have been removed or replaced.</li>
+      <li>Switch the tunnel on, open it in WireGuard and look for <strong>Latest handshake</strong> (Linux: <code>sudo wg show</code>). If it is missing, or more than a few minutes old, the gateway is not answering your device.</li>
+    </ol>
+    <p>Still stuck? Leave the tunnel off, so that your internet works without Veil. Tell the person who gave you access what you saw in these steps. Do not send them your QR code or settings, because those contain your secret key.</p>
+  </details>
+  <details>
+    <summary>I lost my settings link</summary>
+    <p>If Veil already works on your device, you do not need the link.</p>
+    <p>Otherwise, ask the person who gave you access, or told you about Veil, for a new one. They can make it once your request is approved. They cannot look up the old link, and it stops working when they make a new one.</p>
+  </details>
+  <details>
+    <summary>I have a new phone, or closed the page too early</summary>
+    <p>Ask the person who gave you access to choose “Set up again” for you. You get a new link that works once.</p>
+    <p>This disconnects the old device. If you still use it, switch its Veil tunnel off, or nothing will load there.</p>
+  </details>
+  <details>
+    <summary>I want to use Veil on a second device</summary>
+    <p>Each device needs its own link. Ask the person who gave you access, or send another request once your first one has been answered. Do not put the same settings on two devices: they would keep interrupting each other.</p>
+  </details>
+  <details>
+    <summary>How do I switch Veil off?</summary>
+    <p>Switch the tunnel off in WireGuard. Your internet then works as it did before, without Veil. You can switch it on again at any time.</p>
+  </details>
+</div>
+{% endmacro %}
