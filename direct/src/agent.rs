@@ -31,6 +31,8 @@ pub trait System {
     /// Runs `wg set TUNNEL` with these arguments.
     fn set(&mut self, arguments: &[String]) -> Result<()>;
     fn own_addresses(&mut self) -> Result<Vec<IpAddr>>;
+    /// Where others in the same home can reach this device. The first one is
+    /// the address that it most likely uses itself.
     fn local_endpoints(&mut self) -> Result<Vec<SocketAddr>>;
     /// Whether direct packets can reach only this device, and nothing behind it.
     fn is_isolated(&mut self) -> bool;
@@ -66,6 +68,8 @@ pub struct Agent<S> {
     interval: Duration,
     paths: BTreeMap<String, Path>,
     last_answer: Option<Instant>,
+    /// The main address in the home network, to notice when it is lost.
+    home: Option<IpAddr>,
     state: State,
     problem: Option<String>,
 }
@@ -94,6 +98,7 @@ impl<S: System> Agent<S> {
             interval: Duration::from_secs(2),
             paths: BTreeMap::new(),
             last_answer: None,
+            home: None,
             state: State {
                 added: state.added,
                 direct: BTreeMap::new(),
@@ -147,7 +152,15 @@ impl<S: System> Agent<S> {
         };
         self.reconcile(&peers)?;
         self.listen(&peers)?;
-        let followed = match self.ask() {
+        let local = self.system.local_endpoints();
+        if let Ok(local) = &local {
+            self.notice_move(local)?;
+        }
+        // Before the question, because that takes seconds when the way to the
+        // gateway is bad. The others would take the silence for a broken path.
+        self.send()?;
+        let sent = self.system.now();
+        let followed = match local.and_then(|local| self.ask(local)) {
             Ok(answer) => {
                 if answer.interval.is_finite() {
                     let seconds = answer.interval.clamp(0.5, 30.0);
@@ -168,7 +181,9 @@ impl<S: System> Agent<S> {
                 self.remove_all()?;
             }
         }
-        self.send()?;
+        if self.system.now() - sent > self.interval / 2 {
+            self.send()?;
+        }
         self.save()?;
         followed
     }
@@ -219,12 +234,37 @@ impl<S: System> Agent<S> {
         Ok(())
     }
 
-    fn ask(&mut self) -> Result<Answer> {
+    /// In another network, direct packets no longer arrive, in most cases in
+    /// both directions. Waiting for the silence would take several intervals.
+    fn notice_move(&mut self, local: &[SocketAddr]) -> Result<()> {
+        // Only the first one, because those of virtual machines come and go.
+        let here = |home: IpAddr| local.iter().any(|place| place.ip() == home);
+        if self.home.is_some_and(here) {
+            return Ok(());
+        }
+        let moved = self.home.is_some();
+        self.home = local.first().map(SocketAddr::ip);
+        if !moved {
+            return Ok(());
+        }
+        let keys: Vec<_> = self.paths.keys().cloned().collect();
+        for key in keys {
+            self.go(&key, false)?;
+            if let Some(path) = self.paths.get_mut(&key) {
+                path.heard = false;
+                path.tries = 0;
+                path.tried = None;
+            }
+        }
+        Ok(())
+    }
+
+    fn ask(&mut self, local: Vec<SocketAddr>) -> Result<Answer> {
         let heard = self.paths.iter().filter(|(_, path)| path.heard);
         let question = Question {
             version: VERSION,
             heard: heard.map(|(key, _)| key.clone()).collect(),
-            local: self.system.local_endpoints()?,
+            local,
         };
         self.system.ask(&question)
     }
@@ -329,8 +369,11 @@ impl<S: System> Agent<S> {
                 self.save()?;
                 // Two commands, because one would keep the old session.
                 self.system.set(&words(&["peer", key, "remove"]))?;
-                self.system
-                    .set(&words(&["peer", key, "endpoint", &endpoint]))?;
+                // The keepalive sends the first packet at once.
+                let keepalive = ["persistent-keepalive", "25"];
+                self.system.set(&words(
+                    &[&["peer", key, "endpoint", &endpoint][..], &keepalive].concat(),
+                ))?;
             }
         } else if let Some(seconds) = device.direct_in {
             if !path.direct && seconds.is_finite() {
@@ -438,7 +481,8 @@ impl<S: System> Agent<S> {
             for path in self.paths.values_mut() {
                 path.heard = false;
             }
-            let _ = self.ask();
+            let local = self.system.local_endpoints();
+            let _ = local.and_then(|local| self.ask(local));
         }
         if self.system.peers().is_ok()
             && let Err(error) = self.remove_all()

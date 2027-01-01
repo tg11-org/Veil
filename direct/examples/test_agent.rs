@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::sync::mpsc;
 use std::time::Instant;
 
@@ -41,7 +41,9 @@ impl System for Test {
     }
 
     fn local_endpoints(&mut self) -> Result<Vec<SocketAddr>> {
-        Ok(vec![self.local])
+        // Only while the device has this address, so that a test can move it.
+        let here = UdpSocket::bind((self.local.ip(), 0)).is_ok();
+        Ok(here.then_some(self.local).into_iter().collect())
     }
 
     fn is_isolated(&mut self) -> bool {

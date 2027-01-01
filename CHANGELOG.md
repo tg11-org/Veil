@@ -27,6 +27,8 @@ This project follows [Semantic Versioning](https://semver.org).
 
 ### Fixed
 
+- `veil-direct` goes back to the gateway within about 2 seconds when the PC changes to another network, instead of after 7 to 10.
+- `veil-direct` keeps a good direct path while the way to the gateway loses many packets.
 - Website: the limit for join requests counts a whole IPv6 /64 network as one sender, and the admin page always lists every device that has access.
 
 ### Changed

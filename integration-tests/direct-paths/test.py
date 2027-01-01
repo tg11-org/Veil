@@ -346,5 +346,47 @@ class Failures(DirectTest):
         wait_for(lambda: direct("pc", "phone"), "a restarted agent")
 
 
+class Restarts(DirectTest):
+    def test_restarts_on_the_server_are_not_noticed(self):
+        self.agents("pc", "phone")
+        wait_for(lambda: direct("pc", "phone"), "a direct path")
+        for what in ("coordinator", "gateway"):
+            pings = Pings(self, "pc", "phone")
+            self.end("gateway")
+            if what == "gateway":
+                relay("down")
+                relay("up")
+            self.start_coordinator()
+            time.sleep(12)  # Longer than a device keeps its path without an answer.
+            gap = pings.longest_gap()
+            print(f"restart of the {what}: {gap} s lost", file=sys.stderr)
+            self.assertLess(gap, 0.5)
+            self.assertTrue(direct("pc", "phone"))
+
+    def test_idle_devices_are_reachable_after_a_restart(self):
+        relay("down")
+        relay("up")
+        # No agents, and neither device has sent anything since.
+        seconds = wait_for(lambda: relayed("pc", "phone"), "both devices", 10)
+        print(f"reachable {seconds:.1f} s after a restart", file=sys.stderr)
+
+
+class Moves(DirectTest):
+    def test_another_network(self):
+        self.agents("pc", "phone")
+        wait_for(lambda: direct("pc", "phone"), "a direct path")
+        pings = Pings(self, "pc", "phone")
+        for command in (("address", "del", "192.168.1.10/24", "dev", "eth0"),
+                        ("address", "add", "192.168.1.77/24", "dev", "eth0"),
+                        ("route", "replace", "default", "via", "192.168.1.1")):
+            sh("ip", "-n", "pc", *command)
+        # Forgets the old source address. Only wireguard-go needs this.
+        ns("pc", "wg", "set", "wg0", "listen-port", "40002")
+        wait_for(lambda: direct("pc", "phone"), "the direct path to return", 40)
+        gap = pings.longest_gap()
+        print(f"another address: {gap} s lost", file=sys.stderr)
+        self.assertLess(gap, 3)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
