@@ -13,15 +13,15 @@ root can read them. Treat copies like passwords.
 As root, from a checkout of this repository:
 
 ```
-install -m 0755 deploy/backup/veil-backup /usr/local/sbin/
+install -m 0755 deploy/backup/veil-backup deploy/backup/veil-restore /usr/local/sbin/
 install -m 0644 deploy/backup/veil-backup.service deploy/backup/veil-backup.timer /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now veil-backup.timer
 systemctl start veil-backup.service && ls -l /var/backups/veil
 ```
 
-To undo: `systemctl disable --now veil-backup.timer`, then delete the three
-files and `/var/backups/veil`.
+To undo: `systemctl disable --now veil-backup.timer`, then delete the
+four files and `/var/backups/veil`.
 
 ## Keep a copy somewhere else
 
@@ -43,13 +43,18 @@ tar -xzf /var/backups/veil/veil-DATE.tar.gz -C / etc/veilrelay/relay.toml
 veilrelay check && systemctl reload veilrelay
 ```
 
-On a new server, install Relay, Umbra and the website first, but do not start
-them. Then unpack `etc/veilrelay`, `etc/veil-umbra`, `etc/veilsite` and
-`var/lib/veilsite`, and correct what differs on this server:
+To replace a lost server, follow [RESTORE.md](RESTORE.md). `veil-restore` does
+most of it. Read the guide once now: some things in it, such as access to the
+DNS settings, are hard to get in an emergency.
 
-- the owner of the website's files: `chown -R veilsite: /var/lib/veilsite` and
-  `chgrp -R veilsite /etc/veilsite`
-- `public_endpoint` and `egress.interface` in `relay.toml`
-- the DNS record that clients use as the endpoint, such as relay0.tg11.org
-- the ufw rules: use the saved ones to look things up instead of copying them,
-  because they belong to the old server's interfaces
+[integration-tests/restore.sh](../../integration-tests/restore.sh) practises
+this with made-up data.
+
+## What is not in the backup
+
+- The HTTPS certificate of the website and the web server's settings. RESTORE.md
+  says how to replace them.
+- The programs. They are on GitHub. Use the newest versions, because an older
+  one can refuse newer settings.
+- TG11 Accounts, which the admin page needs for signing in, and everything else
+  on the server.

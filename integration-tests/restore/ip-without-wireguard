@@ -1,0 +1,8 @@
+#!/bin/sh
+# Comes before the real "ip" in PATH. Where the kernel has no WireGuard, it
+# starts wireguard-go instead. Everything else goes to the real program.
+if [ "$1 $2 $4 $5" = "link add type wireguard" ]; then
+  /usr/sbin/ip "$@" 2>/dev/null || exec systemctl start "wireguard-go@$3"
+  exit
+fi
+exec /usr/sbin/ip "$@"

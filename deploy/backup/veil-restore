@@ -1,0 +1,345 @@
+#!/usr/bin/python3 -I
+"""Restores a backup of veil-backup on a new server, and starts the gateway.
+
+Everything is checked before anything changes. An existing gateway is never
+replaced. Only the standard library is used. See RESTORE.md.
+"""
+
+import argparse
+import grp
+import ipaddress
+import json
+import os
+import pwd
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tarfile
+import tempfile
+import zlib
+from datetime import datetime, timezone
+from pathlib import Path
+
+DATABASE = "var/lib/veilsite/veilsite.sqlite3"
+# What gets restored. The rest of the backup is only for looking things up.
+WANTED = ("etc/veilrelay", "etc/veil-umbra", "etc/veilsite", DATABASE)
+LOOK_UP = ("etc/ufw",)
+MARK = "-m mark --mark 0x1000/0x1000"
+
+
+class Stop(Exception):
+    pass
+
+
+def run(*command):
+    result = subprocess.run(command, capture_output=True, text=True, check=False)
+    if result.returncode:
+        raise Stop(f"{' '.join(command)} failed: {(result.stderr or result.stdout).strip()}")
+    return result.stdout
+
+
+def unpack(backup, stage):
+    """Only ordinary files below the known places. Returns their owners by name,
+    because numbers differ between servers, and what was left out."""
+    owners, left_out = {}, []
+    with tarfile.open(backup) as archive:
+        for member in archive:
+            name = os.path.normpath(member.name)
+            if not any(name == top or name.startswith(top + "/") for top in WANTED + LOOK_UP):
+                left_out.append(name)
+            elif member.isfile():
+                target = stage / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with archive.extractfile(member) as source, open(target, "wb") as copy:
+                    shutil.copyfileobj(source, copy)
+                target.chmod(member.mode & 0o755)
+                owners[target] = (member.uname, member.gname)
+            elif member.isdir():
+                (stage / name).mkdir(parents=True, exist_ok=True)
+            else:
+                left_out.append(name)
+    return owners, left_out
+
+
+def setting(text, section, key):
+    """One value of a TOML file, without its quotes. Python 3.10 has no TOML."""
+    body = re.search(rf"^\[{re.escape(section)}\][^\n]*\n(.*?)(?=^\[|\Z)", text, re.M | re.S)
+    found = body and re.search(rf"^\s*{key}\s*=\s*\"?([^\"#\n]*)", body.group(1), re.M)
+    return found.group(1).strip() if found else None
+
+
+def default_interface():
+    for family in ("-4", "-6"):
+        routes = json.loads(run("ip", "-j", family, "route", "show", "default").strip() or "[]")
+        if routes:
+            return routes[0]["dev"]
+    raise Stop("this server has no default route")
+
+
+def adapt(text, address):
+    """Changes what belongs to the old server. Everything else stays."""
+    changes = []
+    endpoint = setting(text, "interface", "public_endpoint")
+    if endpoint:
+        port = endpoint.rpartition(":")[2]
+        new = f"[{address}]:{port}" if address.version == 6 else f"{address}:{port}"
+        text = re.sub(r'^(\s*public_endpoint\s*=\s*)"[^"\n]*"', rf'\g<1>"{new}"', text, flags=re.M)
+        changes.append(f"public_endpoint: {endpoint} -> {new}")
+    interface = setting(text, "egress", "interface")
+    egress = default_interface()
+    if interface and interface != egress:
+        start = re.search(r"^\[egress\]", text, re.M).end()
+        text = text[:start] + re.sub(r'^(\s*interface\s*=\s*)"[^"\n]*"', rf'\g<1>"{egress}"',
+                                     text[start:], count=1, flags=re.M)
+        changes.append(f"egress.interface: {interface} -> {egress}")
+    return text, changes
+
+
+def firewall_rules(stage, tunnel, port, egress):
+    """The saved ufw rules as commands: those for Veil, and how many others."""
+    veil, others = [], 0
+    for file, everyone in (("user.rules", "0.0.0.0/0"), ("user6.rules", "::/0")):
+        path = stage / "etc/ufw" / file
+        for line in path.read_text().splitlines() if path.exists() else []:
+            if not line.startswith("### tuple ### "):
+                continue
+            fields = line.removeprefix("### tuple ### ").split(" comment=")[0].split()
+            action, protocol, to_port, to, from_port, source = fields[:6]
+            where = fields[-1]
+            interfaces = dict(re.findall(r"(in|out)_([^!]+)", where))
+            opens_port = (protocol, to_port) in (("udp", port), ("any", port)) and not interfaces
+            if tunnel not in interfaces.values() and not opens_port:
+                others += 1
+                continue
+            route = action.startswith("route:")
+            command = ["ufw", *(["route"] if route else []), *action.removeprefix("route:").split("_")]
+            for direction in ("in", "out"):
+                if direction in interfaces:
+                    name = interfaces[direction]
+                    command += [direction, "on", name if name == tunnel else egress]
+            if not interfaces:
+                command += ["in"]
+            if protocol != "any":
+                command += ["proto", protocol]
+            command += ["from", "any" if source == everyone else source]
+            if from_port != "any":
+                command += ["port", from_port]
+            command += ["to", "any" if to == everyone else to]
+            if to_port != "any":
+                command += ["port", to_port]
+            if command not in veil:
+                veil.append(command)
+    return veil, others
+
+
+def group_rules(stage, tunnel):
+    """Lets devices of a group reach each other, where the old server did."""
+    for file, chain in (("before.rules", "ufw-before-forward"),
+                        ("before6.rules", "ufw6-before-forward")):
+        saved, current = stage / "etc/ufw" / file, Path("/etc/ufw") / file
+        if not saved.exists() or MARK not in saved.read_text() or not current.exists():
+            continue
+        text = current.read_text()
+        if MARK in text:
+            continue
+        both = f"-A {chain} -i {tunnel} -o {tunnel}"
+        new = re.sub(
+            r"^# End required lines[^\n]*\n",
+            lambda found: (f"{found.group()}# Veil: only what Relay approved may pass between clients\n"
+                           f"{both} {MARK} -j ACCEPT\n{both} -j DROP\n"),
+            text, count=1, flags=re.M)
+        if new == text:
+            print(f"  ! {current} has no line \"# End required lines\"; add the lines for groups "
+                  "by hand (see Relay's deployment guide)")
+            continue
+        current.write_text(new)
+        print(f"  {current}: the lines for device groups")
+
+
+def put(source, target, user, group, mode=None):
+    """Copies a file or directory. Nobody else can read it in between."""
+    if source.is_dir():
+        target.mkdir(parents=True, exist_ok=True)
+        for child in source.iterdir():
+            put(child, target / child.name, user, group)
+    else:
+        mode = source.stat().st_mode & 0o755 if mode is None else mode
+        target.unlink(missing_ok=True)
+        with open(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as copy:
+            copy.write(source.read_bytes())
+    os.chown(target, pwd.getpwnam(user).pw_uid, grp.getgrnam(group).gr_gid)
+    if mode is not None:
+        target.chmod(mode)
+
+
+def unit_exists(name):
+    return subprocess.run(["systemctl", "cat", name], capture_output=True, check=False).returncode == 0
+
+
+def restore(args):
+    if os.geteuid() != 0:
+        raise Stop("this needs root; run it with sudo")
+    address = ipaddress.ip_address(args.address)
+    with tempfile.TemporaryDirectory(prefix="veil-restore-") as directory:
+        stage = Path(directory)
+        try:
+            owners, left_out = unpack(args.backup, stage)
+        except (tarfile.TarError, EOFError, zlib.error) as error:
+            raise Stop(f"nothing was changed, because {args.backup} is damaged: {error}") from error
+        relay, umbra, site = (stage / "etc" / name for name in ("veilrelay", "veil-umbra", "veilsite"))
+        has_umbra, has_site = umbra.exists(), (site / "env").exists()
+
+        # First everything that could stop this, and only then the changes.
+        problems = []
+        if not (relay / "private.key").exists() or not (relay / "relay.toml").exists():
+            raise Stop("this file has no gateway key and configuration; is it a backup of Veil?")
+        programs = ["veilrelay", "wg", "nft", "ip", *(["veil-umbra", "unbound"] if has_umbra else [])]
+        problems += [f"{name} is not installed" for name in programs
+                     if not shutil.which(name, path="/usr/sbin:/usr/bin:/sbin:/bin")]
+        units = ["veilrelay.service", *(["veil-umbra.service"] if has_umbra else []),
+                 *(["veilsite.service", "veilsite-gateway.socket"] if has_site else [])]
+        problems += [f"the unit {name} is not installed" for name in units if not unit_exists(name)]
+        if has_site:
+            try:
+                pwd.getpwnam("veilsite")
+            except KeyError:
+                problems.append("there is no user veilsite; install the website first")
+        for existing in ("etc/veilrelay/private.key", *([DATABASE] if has_site else [])):
+            if Path("/", existing).exists():
+                problems.append(f"/{existing} exists already. Nothing is replaced, so move it away "
+                                "first if it is not needed")
+        if problems:
+            raise Stop("nothing was changed, because:\n  - " + "\n  - ".join(problems))
+
+        text, changes = adapt((relay / "relay.toml").read_text(), address)
+        (relay / "relay.toml").write_text(text)
+        run("veilrelay", "--config", str(relay / "relay.toml"), "check")
+        database = stage / DATABASE
+        if database.exists():
+            check = sqlite3.connect(database)
+            if check.execute("PRAGMA integrity_check").fetchone() != ("ok",):
+                raise Stop("nothing was changed, because the website's database is damaged")
+            check.close()
+
+        print("Files")
+        put(relay, Path("/etc/veilrelay"), "root", "root", 0o700)
+        for name in ("private.key", "relay.toml"):
+            Path("/etc/veilrelay", name).chmod(0o600)
+        print("  /etc/veilrelay", *(f"    {change}" for change in changes), sep="\n")
+        if has_umbra:
+            put(umbra, Path("/etc/veil-umbra"), "root", "root", 0o755)
+            # A key for encrypted DNS belongs to Umbra's user.
+            for file, (user, group) in owners.items():
+                if file.is_relative_to(umbra) and (user, group) != ("root", "root"):
+                    try:
+                        shutil.chown(Path("/") / file.relative_to(stage), user, group)
+                    except LookupError:
+                        print(f"  ! {file.name} belonged to {user}:{group}, which does not exist here")
+            print("  /etc/veil-umbra")
+        if has_site:
+            put(site, Path("/etc/veilsite"), "root", "veilsite", 0o750)
+            Path("/etc/veilsite/env").chmod(0o640)
+            print("  /etc/veilsite")
+            if database.exists():
+                folder = Path("/", DATABASE).parent
+                folder.mkdir(mode=0o750, exist_ok=True)
+                shutil.chown(folder, "veilsite", "veilsite")
+                put(database, Path("/", DATABASE), "veilsite", "veilsite", 0o640)
+                print(f"  /{DATABASE}")
+
+        tunnel = setting(text, "interface", "name") or "veilrelay0"
+        port = setting(text, "interface", "listen_port") or "51820"
+        rules, others = firewall_rules(stage, tunnel, port, default_interface())
+        ufw = shutil.which("ufw", path="/usr/sbin:/usr/bin")
+        if rules or others:
+            print("Firewall (ufw)")
+            if ufw:
+                group_rules(stage, tunnel)
+                for rule in rules:
+                    run(*rule)
+                if "Status: active" in run("ufw", "status"):
+                    run("ufw", "reload")
+            else:
+                print("  ! ufw is not installed. The old server had these rules for Veil:")
+            for rule in rules:
+                print(" ", " ".join(rule))
+
+        print("Services")
+        start = []
+        if has_umbra:
+            start.append("veil-umbra.service")
+            if setting((umbra / "umbra.toml").read_text(), "device_names", "file"):
+                if unit_exists("veil-umbra-names.path"):
+                    start.append("veil-umbra-names.path")
+                    run("systemd-tmpfiles", "--create", "veil-names.conf")
+                else:
+                    print("  ! device names are on, but veil-umbra-names.path is not installed")
+        start.append("veilrelay.service")
+        if setting(text, "direct", "enabled") == "true":
+            if unit_exists("veilrelay-direct.service"):
+                start.append("veilrelay-direct.service")
+            else:
+                print("  ! direct connections are on, but veilrelay-direct.service is not installed")
+        if has_site:
+            start += ["veilsite-gateway.socket", "veilsite.service"]
+        if unit_exists("veil-backup.timer"):
+            start.append("veil-backup.timer")
+        else:
+            print("  ! veil-backup.timer is not installed, so this server makes no backups")
+        failed = []
+        for unit in start:
+            try:
+                run("systemctl", "enable", "--now", unit)
+                print(f"  {unit} runs")
+            except Stop:
+                failed.append(unit)
+                print(f"  ! {unit} did not start; see: journalctl -u {unit}")
+
+    saved = datetime.fromtimestamp(saved_at(args.backup), timezone.utc)
+    print(f"""
+Still to do:
+  - The backup is from {saved:%Y-%m-%d %H:%M} UTC. Devices that were added later are missing,
+    and devices that were REMOVED later have access again. Look through the list:
+    veilrelay status
+  - Point the DNS name of the gateway at {address}. Devices find the new server when
+    they next turn the tunnel off and on.
+  - Keep the old server off. Two gateways with the same key disturb each other.""")
+    if ufw and "Status: active" not in run("ufw", "status"):
+        print("  - ufw is off. Allow your way in first (ufw allow 22/tcp), then: ufw enable")
+    if others:
+        print(f"  - {others} other firewall rules of the old server are not for Veil and were not added.")
+    if has_site:
+        print("  - The website needs its web server and HTTPS certificate; see RESTORE.md.")
+    if left_out:
+        print("  - Not restored:", ", ".join(left_out))
+    if failed:
+        raise Stop("the files are restored, but not everything started: " + ", ".join(failed))
+
+
+def saved_at(backup):
+    """When the backup was made, by its name, or else by its newest file."""
+    name = re.search(r"veil-(\d{8}T\d{6})Z", os.path.basename(backup))
+    if name:
+        return datetime.strptime(name.group(1) + "+0000", "%Y%m%dT%H%M%S%z").timestamp()
+    with tarfile.open(backup) as archive:
+        return max(member.mtime for member in archive)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Restore a Veil gateway on a new server.")
+    parser.add_argument("address", help="public IP address of this server")
+    parser.add_argument("backup", help="a veil-DATE.tar.gz file")
+    args = parser.parse_args()
+    os.umask(0o022)
+    try:
+        restore(args)
+    except (Stop, OSError, ValueError, sqlite3.Error) as error:
+        print(f"veil-restore: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

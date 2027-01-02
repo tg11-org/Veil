@@ -18,6 +18,7 @@ This project follows [Semantic Versioning](https://semver.org).
 - Website: a health page for the admin, which shows problems first: the gateway, the name service, the last backup, and when each device was last connected.
 - [Direct connections between Windows PCs](direct/README.md) of the same group, next to the WireGuard app. Off until someone turns it on, on each PC and on the gateway.
 - `deploy/backup/`: a daily backup of a gateway and its website, with steps to restore it.
+- `veil-restore` and [a guide](deploy/backup/RESTORE.md) to replace a lost gateway. Devices keep their settings. `integration-tests/restore.sh` practises it with made-up data.
 
 ### Security
 
@@ -29,6 +30,7 @@ This project follows [Semantic Versioning](https://semver.org).
 
 ### Fixed
 
+- `veil-backup` reports a failure when the website's database is missing, instead of leaving it out silently.
 - `veil-direct` goes back to the gateway within about 2 seconds when the PC changes to another network, instead of after 7 to 10.
 - `veil-direct` keeps a good direct path while the way to the gateway loses many packets.
 - Website: the limit for join requests counts a whole IPv6 /64 network as one sender, and the admin page always lists every device that has access.

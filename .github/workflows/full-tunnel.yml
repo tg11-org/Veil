@@ -66,3 +66,25 @@ jobs:
           persist-credentials: false
       - run: sudo modprobe wireguard
       - run: Veil/integration-tests/direct-paths/test.sh "$PWD/Veil-Relay"
+
+  restore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: Veil
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: tg11-org/Veil-Relay
+          ref: ${{ inputs.relay || 'main' }}
+          path: Veil-Relay
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: tg11-org/Veil-Umbra
+          path: Veil-Umbra
+          persist-credentials: false
+      - run: sudo modprobe wireguard
+      - run: Veil/integration-tests/restore.sh "$PWD"

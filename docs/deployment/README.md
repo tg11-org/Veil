@@ -46,7 +46,7 @@ sudo veilctl --config-dir ~/.config/veil doctor
 
 ## Backups
 
-[deploy/backup](../../deploy/backup/README.md) saves the gateway's key, its clients and the website every day. Without a copy of the key, a new server cannot replace a lost one, and every client has to be set up again.
+[deploy/backup](../../deploy/backup/README.md) saves the gateway's key, its clients and the website every day. Without a copy of the key, a new server cannot replace a lost one, and every client has to be set up again. [RESTORE.md](../../deploy/backup/RESTORE.md) has the steps to replace a lost server.
 
 ## More than one gateway
 
