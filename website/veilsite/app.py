@@ -21,6 +21,7 @@ from starlette.exceptions import HTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import db as dbmod
+from . import health as healthmod
 from .gateway import (Gateway, GatewayError, peer_name, valid_group, valid_hostname,
                       valid_public_key)
 from .oidc import Client as OidcClient
@@ -31,6 +32,8 @@ HERE = Path(__file__).parent
 # Some systems call these text/plain, and browsers then refuse to run them.
 mimetypes.add_type("text/javascript", ".js")
 DEVICES = ["iPhone or iPad", "Android", "macOS", "Windows", "Linux", "Other"]
+PHONES = ["iPhone or iPad", "Android"]
+COMPUTERS = ["macOS", "Windows", "Linux"]
 BAD_GROUP = ("A group name is 1 to 32 lowercase letters, digits or hyphens, and cannot start "
              "with a hyphen.")
 BAD_KEY = "That is not a WireGuard public key. It is 44 characters and ends in =."
@@ -148,7 +151,10 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
     templates = Jinja2Templates(directory=HERE / "templates")
     templates.env.filters["size"] = human_size
     templates.env.filters["ago"] = human_ago
+    templates.env.filters["device"] = lambda name: {"macOS": "Mac"}.get(name, name)
     templates.env.globals["version"] = static_version()
+    templates.env.globals["phones"] = PHONES
+    templates.env.globals["computers"] = COMPUTERS
     database = dbmod.Database(settings.database)
     gateway = gateway or Gateway(settings.gateway_socket)
     oidc = oidc or OidcClient(settings)
@@ -184,6 +190,10 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
     def home(request: Request):
         return page(request, "index.html", devices=DEVICES, form={},
                     stamp=form_signer.dumps("join"), errors=[])
+
+    @app.get("/help", response_class=HTMLResponse)
+    def help_page(request: Request):
+        return page(request, "help.html", devices=DEVICES)
 
     @app.post("/request", response_class=HTMLResponse)
     def submit(
@@ -230,7 +240,7 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
         if errors:
             return page(request, "index.html", status_code=400, devices=DEVICES, form=form,
                         stamp=form_signer.dumps("join"), errors=errors)
-        request.session["flash"] = "Your request was sent. Save this page's address to check on it."
+        request.session["flash"] = "Your request was sent. Now save the link to this page."
         return RedirectResponse(f"/status/{token}", status_code=303)
 
     def over_limit(sender: str, email: str) -> list[str]:
@@ -240,7 +250,8 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
             return ["We cannot take new requests right now. Please try again later."]
         if database.pending_with_email(email):
             return ["A request with this email address is already waiting. "
-                    "Use the link you saved to check on it."]
+                    "Use the link you saved to check on it. If you lost it, ask the person who "
+                    "told you about Veil. They can send you a new link once they approve you."]
         return []
 
     def find(token: str) -> Optional[dbmod.Request]:
@@ -250,9 +261,11 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
     def status(request: Request, token: str):
         join = find(token)
         if join is None:
-            return page(request, "message.html", status_code=404, title="Not found",
-                        body="There is no request at this address.")
-        return page(request, "status.html", join=join, token=token, errors=[])
+            return page(request, "message.html", status_code=404, title="This link does not work",
+                        body="Check that you copied the whole link. If you were sent a newer one, "
+                             "use that, because it replaces the old one. Otherwise, ask the person "
+                             "who gave you access to Veil for a new link.")
+        return page(request, "status.html", join=join, token=token, devices=DEVICES, errors=[])
 
     @app.post("/status/{token}/key", response_class=HTMLResponse)
     def add_key(request: Request, token: str, public_key: str = Form("")):
@@ -273,10 +286,10 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
             except GatewayError:
                 database.unclaim(join.id, key)
                 error = ("The gateway could not add this device. Try again in a few minutes. If it "
-                         "keeps happening, tell the person who sent you this link.")
+                         "keeps happening, tell the person who gave you access.")
         if error:
             return page(request, "status.html", status_code=400, join=database.get(join.id),
-                        token=token, errors=[error])
+                        token=token, devices=DEVICES, errors=[error])
         return back
 
     def connect(join: dbmod.Request, key: str) -> None:
@@ -378,16 +391,44 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
         joins = database.all()
         by_peer = {join.peer_name: join for join in joins if join.peer_name}
         groups = members(gateway_status or {})
-        on_gateway = {peer["name"] for peer in (gateway_status or {}).get("peers", [])}
-        # Should never happen, but nobody would notice it otherwise.
-        left_behind = {join.id for join in joins if join.state in {"denied", "revoked"}
-                       and (join.peer_name or peer_name(join.id, join.name)) in on_gateway}
+        left_behind = without_access(joins, gateway_status)
         return page(request, "admin.html", admin=admin, csrf=request.session.get("csrf"),
                     gateway=gateway_status, gateway_error=gateway_error, joins=joins,
                     by_peer=by_peer, groups=groups, devices=DEVICES,
                     left_behind=left_behind,
+                    health=check_health(gateway_status, left_behind),
                     hostnames={p["name"]: p.get("hostname") or ""
                                for p in (gateway_status or {}).get("peers", [])})
+
+    def without_access(joins: list[dbmod.Request],
+                       status: Optional[dict[str, Any]]) -> set[int]:
+        """Denied and removed requests whose device is still on the gateway.
+        Should never happen, but nobody would notice it otherwise."""
+        on_gateway = {peer["name"] for peer in (status or {}).get("peers", [])}
+        return {join.id for join in joins if join.state in {"denied", "revoked"}
+                and (join.peer_name or peer_name(join.id, join.name)) in on_gateway}
+
+    def check_health(status: Optional[dict[str, Any]], left_behind: set[int]) -> healthmod.Health:
+        try:
+            server = gateway.health()
+        except GatewayError:
+            server = {}  # Everything about the server is then unknown.
+        return healthmod.assess(status, server, left_behind=len(left_behind))
+
+    @app.get("/admin/health", response_class=HTMLResponse)
+    def health_page(request: Request):
+        admin = admin_or_none(request)
+        if admin is None:
+            return RedirectResponse("/admin/login", status_code=303)
+        try:
+            status = gateway.status()
+        except GatewayError:
+            status = None
+        joins = database.all()
+        return page(request, "health.html", admin=admin,
+                    health=check_health(status, without_access(joins, status)),
+                    devices=healthmod.devices(status),
+                    names={join.peer_name: join.name for join in joins if join.peer_name})
 
     def members(status: dict[str, Any]) -> dict[str, list[str]]:
         """The clients of each group. Only the gateway stores groups, so a
@@ -540,7 +581,7 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
                 database.accept(join.id, by=who, group=group or None)
                 request.session["flash"] = (
                     f"Approved {join.name}. They can now set up their device on their status "
-                    "page.")
+                    "page. The site does not email them, so let them know.")
             else:
                 name = peer_name(join.id, join.name)
                 try:

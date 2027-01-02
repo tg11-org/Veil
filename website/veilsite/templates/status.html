@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_help.html" as help %}
 {% block title %}Your device · Veil{% endblock %}
 {# No manifest: a home screen icon made here has to open this private link, not
    the front page, and the link must not end up in a manifest. #}
@@ -15,31 +16,40 @@
 {% block content %}
 <section>
   <h1>Your {{ "request" if join.state == "pending" else "device" }}</h1>
-  <p class="muted">{{ join.name }}, {{ join.device }}, {{ join.created_at[:10] }}. Keep this page's address private: anyone with it can see this page{% if join.state == "approved" and not join.peer_name %} and set up a device in your place{% endif %}.</p>
+  <p class="muted">{{ join.name }}, {{ join.device | device }}, {{ join.created_at[:10] }}. Keep this page's address private: anyone with it can see this page{% if join.state == "approved" and not join.peer_name %} and set up a device in your place{% endif %}.</p>
   {% if errors %}<div class="errors" role="alert"><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>{% endif %}
 
-  <div id="in-app" class="notice" hidden>
-    <p><strong>Keep the link to this page.</strong> You opened Veil as an app, which has no address bar. Copy the link and save it somewhere private, such as your password manager.</p>
-    <p class="actions"><button id="copy-link" class="button ghost" type="button">Copy link</button> <a class="button ghost" href="/status/{{ token }}">Refresh</a></p>
+  <div id="keep-link" class="notice"{% if join.state != "pending" %} hidden{% endif %}>
+    <p><strong>Keep the link to this page.</strong> <span id="in-app" hidden>You opened Veil as an app, which has no address bar.</span> Copy the link and save it somewhere private, such as your password manager.{% if join.state == "pending" %} You need it to come back, and nobody can look it up for you.{% endif %}</p>
+    <p class="actions"><button id="copy-link" class="button ghost" type="button" hidden>Copy link</button> <a class="button ghost" href="/status/{{ token }}">{{ "Check again" if join.state == "pending" else "Refresh" }}</a></p>
     <p id="link-copied" class="small mono" role="status"></p>
   </div>
 
   {% if join.state == "pending" %}
     <p class="badge pending">Waiting for review</p>
-    <p>There is nothing to do yet. Check back here later. Once you are approved, you can set up your device on this page.</p>
+    <h2>What happens next</h2>
+    <ol class="steps">
+      <li>A person reads your request. This site does not send an email when they decide, so open this page again later.</li>
+      <li>Once you are approved, this page shows you how to set up your device.</li>
+      <li>You can get ready now. {{ help.get_app(join.device) }}</li>
+    </ol>
 
   {% elif join.state == "approved" and not join.peer_name and join.public_key %}
     <p class="badge no">Not finished</p>
-    <p>Setting up this device stopped halfway. Reload this page in a minute. If this message stays, ask the person who sent you this link to choose “Set up again”.</p>
+    <p>Setting up this device stopped halfway. Reload this page in a minute. If this message stays, ask the person who gave you access to choose “Set up again”.</p>
 
   {% elif join.state == "approved" and not join.peer_name %}
     <p class="badge ok">Approved</p>
     <h2>Set up your device</h2>
     <ol class="steps">
-      <li>Install the official <strong>WireGuard</strong> app on the device you want to connect.</li>
-      <li>For a phone or tablet, it is easiest to open this page on a computer, so that the phone can scan the QR code.</li>
+      <li>{{ help.get_app(join.device) }}</li>
+      {% if join.device in phones %}
+      <li>If you can, open this page on a computer, so that you can scan the QR code from its screen. If you only have the phone or tablet, you can download a file instead.</li>
+      {% endif %}
+      <li>If you opened the link inside another app, such as Messenger or Gmail, open it in your usual browser first.</li>
       <li>Press the button when you are ready. It works <strong>once, for one device</strong>, so finish in one go.</li>
     </ol>
+    <p class="small">Using a different device than {{ join.device | device }}? That works too. The <a href="/help#setup">help page</a> has the steps for each.</p>
     <form id="setup" method="post" action="/status/{{ token }}/key" hidden>
       <input type="hidden" name="public_key">
       <button class="button" type="submit">Show my QR code and settings</button>
@@ -60,22 +70,45 @@
   {% elif join.state == "approved" %}
     <p class="badge ok">Approved</p>
     <div id="with-key" hidden>
-      <p class="notice"><strong>Add this to your device now.</strong> The QR code and settings contain your secret key and are gone when you close this tab. Do not send them to anyone, and use them on one device only.</p>
-      <h2>Phone or tablet: scan this</h2>
-      <p>In the WireGuard app, tap <strong>+</strong>, then <strong>Create from QR code</strong> (Android: <strong>Scan from QR code</strong>). Name it veil.</p>
-      <canvas id="qr" class="qr" role="img" aria-label="QR code with your WireGuard settings"></canvas>
-      <h2>Computer, or the phone you are reading this on</h2>
-      <p>Download the file and choose <strong>Import tunnel(s) from file</strong> in the WireGuard app (iPhone: <strong>Create from file or archive</strong>). On a computer you can also add an empty tunnel and replace its whole text with the copied settings.</p>
+      <p class="notice"><strong>Add this to your device now, and keep this tab open until it works.</strong> The QR code and settings contain your secret key and are gone when you close this tab. Do not send them to anyone, and use them on one device only.</p>
+      <h2>Steps for {{ join.device | device }}</h2>
+      <ol class="steps">
+        {{ help.add_steps(join.device) }}
+      </ol>
+      <details>
+        <summary class="small">Steps for a different device</summary>
+        {% for d in devices if d not in (join.device, "Other") %}
+        <h3>{{ d | device }}</h3>
+        <ol class="steps">
+          {{ help.add_steps(d) }}
+        </ol>
+        {% endfor %}
+      </details>
+      {% macro qr() %}<canvas id="qr" class="qr" role="img" aria-label="QR code with your WireGuard settings"></canvas>{% endmacro %}
+      {% if join.device in computers %}
+      <details>
+        <summary class="small">Show the QR code, for a phone or tablet</summary>
+        {{ qr() }}
+      </details>
+      {% else %}
+      <h2>QR code</h2>
+      {{ qr() }}
+      {% endif %}
+      <h2>File</h2>
       <p class="actions"><button id="download" class="button" type="button">Download veil.conf</button> <button id="copy" class="button ghost" type="button">Copy settings</button> <span id="copied" class="muted" role="status"></span></p>
+      <p class="muted small">If you download the file, delete it once Veil works. It contains your secret key.</p>
     </div>
     <div id="without-key">
-      <p>This device is registered. Its settings are below, without the secret key, because Veil never had it.</p>
+      <p>This device is registered. A settings link works once, so this page cannot show a QR code again.</p>
       <ul>
-        <li>If you just started the setup in another tab, go back to that tab. Only that tab has the QR code.</li>
-        <li>If you used a key from your WireGuard app, fill in the tunnel like this and keep the private key the app made.</li>
-        <li>If you closed the page before adding the QR code, ask the person who sent you this link to choose “Set up again”. You then get a new link.</li>
+        <li><strong>Veil already works on your device?</strong> You are done, and do not need this page.</li>
+        <li><strong>You just started the setup in another tab?</strong> Go back to that tab. Only that tab has the QR code.</li>
+        <li><strong>You closed the page too early, or have a new phone?</strong> Ask the person who gave you access to choose “Set up again”. You then get a new link.</li>
+        <li><strong>You used a key from your WireGuard app?</strong> Fill in the tunnel with the settings below, and keep the private key the app made.</li>
       </ul>
     </div>
+    <details id="settings" open>
+      <summary class="small">Settings as text</summary>
 <pre id="config" class="config" data-public-key="{{ join.public_key }}">[Interface]
 PrivateKey = <span id="private-key">(the key your app made)</span>
 Address = {{ join.address }}
@@ -86,17 +119,25 @@ PublicKey = {{ join.gateway_public_key }}
 Endpoint = {{ settings.public_endpoint }}
 AllowedIPs = 0.0.0.0/0, ::/0
 PersistentKeepalive = 25</pre>
-    <p class="muted small">The gateway has no IPv6 yet. <code>::/0</code> keeps IPv6 traffic in the tunnel, where it is dropped, so it cannot leak around it.</p>
-    <p>Then switch the tunnel on. To check it works, your IP address on <a href="https://ifconfig.me">ifconfig.me</a> should now be the gateway's.</p>
-    <p id="forget-row" hidden><button id="forget" class="button ghost" type="button">I added it, clear the key from this page</button></p>
+      <p class="muted small">The gateway has no IPv6 yet. <code>::/0</code> keeps IPv6 traffic in the tunnel, where it is dropped, so it cannot leak around it.</p>
+    </details>
+    <h2>Check that it works</h2>
+    <ol class="steps">
+      <li>With the tunnel off, open <a href="https://ifconfig.me" target="_blank" rel="noopener">ifconfig.me</a> on that device and note the IP address.</li>
+      <li>Switch the tunnel on and reload that page. It should load, and show a different address.</li>
+    </ol>
+    <p id="forget-row" hidden><button id="forget" class="button ghost" type="button">It works, clear the key from this page</button></p>
+    <h2>If something goes wrong</h2>
+    {{ help.problems() }}
 
   {% elif join.state == "denied" %}
     <p class="badge no">Not approved</p>
-    <p>This request was not approved. You can still run Veil on your own server; see <a href="https://github.com/tg11-org/Veil">GitHub</a>.</p>
+    <p>This request was not approved. If you did not expect that, ask the person who told you about Veil. You can still run Veil on your own server; see <a href="https://github.com/tg11-org/Veil">GitHub</a>.</p>
 
   {% else %}
     <p class="badge no">Access ended</p>
-    <p>This device no longer has access to the gateway.</p>
+    <p>This device no longer has access to the gateway. If its Veil tunnel is still on in WireGuard, switch it off, or nothing will load.</p>
+    <p>If you did not expect this, ask the person who gave you access.</p>
   {% endif %}
 </section>
 {% endblock %}

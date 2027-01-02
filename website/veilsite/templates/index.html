@@ -26,10 +26,12 @@
   <h2>Request to join the TG11 gateway</h2>
   <p>TG11 runs a Veil gateway that a few people can use. Each request is read by a person, and nobody is added automatically.</p>
   <ol class="steps">
-    <li>Install the official <strong>WireGuard</strong> app on your device.</li>
-    <li>Send the form below. You get a private link; keep it.</li>
-    <li>Once your request is approved, open that link and press one button. You get a QR code to scan with the app, and the same settings as text and as a file.</li>
+    <li>Send the form below. You get a private link. Save it.</li>
+    <li>Wait for a person to answer. This site sends no email, so open your link again later to check.</li>
+    <li>Once you are approved, your link shows you how to set up your device with the free <strong>WireGuard</strong> app.</li>
   </ol>
+
+  <p class="muted">Want to see the steps first? They are on the <a href="/help">help page</a>.</p>
 
   {% if errors %}
   <div class="errors" role="alert"><p>Please fix this:</p><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>
@@ -40,13 +42,14 @@
     <div class="trap" aria-hidden="true"><label>Website <input name="website" tabindex="-1" autocomplete="off"></label></div>
     <label>Name <input name="name" maxlength="80" required value="{{ form.name or '' }}" autocomplete="name"></label>
     <label>Email <input name="email" type="email" maxlength="200" required value="{{ form.email or '' }}" autocomplete="email"><small>Only used to reach you about this request.</small></label>
-    <label>Device
+    <label>Which device do you want to connect?
       <select name="device" required>
         <option value="">Choose…</option>
-        {% for d in devices %}<option{% if form.device == d %} selected{% endif %}>{{ d }}</option>{% endfor %}
+        {% for d in devices %}<option value="{{ d }}"{% if form.device == d %} selected{% endif %}>{{ d | device }}</option>{% endfor %}
       </select>
+      <small>One request is for one device.</small>
     </label>
-    <label>Why do you want to join? <textarea name="reason" rows="3" maxlength="1000" required>{{ form.reason or '' }}</textarea></label>
+    <label>Why do you want to join? <textarea name="reason" rows="3" maxlength="1000" required>{{ form.reason or '' }}</textarea><small>One sentence is enough. Say who told you about Veil.</small></label>
     <button class="button" type="submit">Send request</button>
   </form>
 </section>

@@ -105,6 +105,16 @@ table { width: 100%; border-collapse: collapse; background: var(--panel); border
 th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); }
 th { color: var(--muted); font-weight: 600; font-size: 13px; }
 tr:last-child td { border-bottom: 0; }
+.verdict { display: flex; gap: 4px 12px; flex-wrap: wrap; justify-content: space-between; border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 16px; color: var(--text); text-decoration: none; }
+.verdict span { color: var(--accent); text-decoration: underline; }
+.verdict.ok { background: var(--tint-ok); }
+.verdict.unknown { background: var(--tint-warn); }
+.verdict.problem { background: var(--tint-bad); }
+.checks { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap: 12px; }
+.checks h3 { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
+.checks p { margin: 0; }
+.checks .badge { flex: none; }
+.split { display: block; }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--line); }
 .dot.on { background: var(--ok); }
 .members { margin: 0 0 12px; padding-left: 20px; }
@@ -113,6 +123,10 @@ tr:last-child td { border-bottom: 0; }
 .name input { width: 12em; padding: 5px 9px; }
 details { margin-top: 12px; }
 details form { margin-top: 12px; }
+details + h2 { margin-top: 28px; }
+.help details { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 16px; }
+.help summary { color: var(--text); font-weight: 600; }
+.help code { overflow-wrap: anywhere; }
 summary { cursor: pointer; color: var(--muted); }
 fieldset { display: grid; gap: 6px; border: 0; margin: 0; padding: 0; }
 legend { font-weight: 550; font-size: 15px; padding: 0 0 6px; }

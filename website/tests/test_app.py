@@ -38,6 +38,9 @@ class FakeGateway:
                            "sent_bytes": 10, "seconds_since_handshake": 30}
                           for n in self.peers]}
 
+    def health(self):
+        raise GatewayError("unknown action")
+
     def add(self, name, key, group=None):
         if self.fail:
             raise GatewayError(self.fail)
@@ -729,3 +732,54 @@ def test_email_cannot_add_fields_to_the_admins_mail(env):
 def test_site_waits_longer_than_the_helper():
     helper = (Path(__file__).parents[1] / "helper" / "veilsite-gateway").read_text()
     assert Gateway("x").timeout > int(re.search(r"timeout=(\d+)", helper).group(1))
+
+
+def test_help_page_covers_every_device(env):
+    client, _, _ = env
+    assert 'href="/help"' in client.get("/").text
+    page = client.get("/help")
+    assert page.status_code == 200
+    assert "script-src 'self'" in page.headers["content-security-policy"]
+    for device in appmod.DEVICES:
+        assert f"<summary>{'Mac' if device == 'macOS' else device}</summary>" in page.text
+    assert "Latest handshake" in page.text and "Set up again" in page.text
+
+
+@pytest.mark.parametrize("device, store, step, qr_hidden", [
+    ("iPhone or iPad", "id1441195209", "Create from QR code", False),
+    ("Android", "com.wireguard.android", "Scan from QR code", False),
+    ("macOS", "id1451685025", "Import tunnel(s) from file", True),
+    ("Windows", "wireguard-installer.exe", "Import tunnel(s) from file", True),
+    ("Linux", "wireguard.com/install", "wg-quick up veil", True),
+    ("Other", "wireguard.com/install", "scan the QR code", False),
+])
+def test_settings_link_has_the_steps_for_its_device(env, device, store, step, qr_hidden):
+    client, _, _ = env
+    csrf = login(client)
+    url = join(client, device=device).headers["location"]
+    waiting = client.get(url).text
+    assert store in waiting and "does not send an email" in waiting
+    client.post("/admin/requests/1/approve", data={"csrf": csrf})
+    assert store in client.get(url).text
+    page = set_up(client, url).text
+    own_steps = page[page.index("<h2>Steps for"):page.index("Steps for a different device")]
+    assert step in own_steps
+    assert ("Show the QR code, for a phone" in page) is qr_hidden
+    assert page.count('id="qr"') == 1
+
+
+def test_link_that_does_not_work_says_what_to_do(env):
+    client, _, _ = env
+    for token in ("A" * 32, "short"):
+        page = client.get(f"/status/{token}")
+        assert page.status_code == 404 and "ask the person who gave you access" in page.text
+
+
+def test_keep_the_link_is_shown_while_waiting(env):
+    client, _, _ = env
+    csrf = login(client)
+    url = join(client).headers["location"]
+    assert '<div id="keep-link" class="notice">' in client.get(url).text
+    assert "If you lost it" in join(client).text
+    client.post("/admin/requests/1/approve", data={"csrf": csrf})
+    assert '<div id="keep-link" class="notice" hidden>' in client.get(url).text

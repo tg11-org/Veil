@@ -35,6 +35,10 @@ struct Tunnel {
     peers: BTreeMap<String, Peer>,
     saved: State,
     heard: BTreeSet<String>,
+    local: Vec<SocketAddr>,
+    /// Whether a packet went to the other device since the last question.
+    sent: bool,
+    silent_questions: usize,
     log: Vec<String>,
 }
 
@@ -100,6 +104,9 @@ impl System for Simulated {
                 }
                 "persistent-keepalive" => {
                     let on = words.next().unwrap() == "25";
+                    if on {
+                        world.tunnels[self.number].sent = true;
+                    }
                     let (own_key, open) = (KEYS[self.number], world.open[self.number]);
                     let other = &mut world.tunnels[self.other()];
                     // WireGuard ignores senders that it does not know.
@@ -128,7 +135,7 @@ impl System for Simulated {
     }
 
     fn local_endpoints(&mut self) -> Result<Vec<SocketAddr>> {
-        Ok(Vec::new())
+        Ok(self.world.borrow().tunnels[self.number].local.clone())
     }
 
     fn is_isolated(&mut self) -> bool {
@@ -140,6 +147,10 @@ impl System for Simulated {
     fn ask(&mut self, question: &Question) -> Result<Answer> {
         let mut guard = self.world.borrow_mut();
         let world = &mut *guard;
+        let tunnel = &mut world.tunnels[self.number];
+        if !std::mem::take(&mut tunnel.sent) {
+            tunnel.silent_questions += 1;
+        }
         if !world.gateway_answers {
             return Err(anyhow!("no answer"));
         }
@@ -301,6 +312,36 @@ fn broken_paths_go_back_to_the_gateway_and_recover() {
         test.wait(25);
         assert!(test.both(), "{open:?}");
     }
+}
+
+#[test]
+fn other_devices_do_not_wait_for_a_slow_gateway() {
+    let mut test = Test::new();
+    test.wait(20);
+    test.change(|world| world.tunnels[0].silent_questions = 0);
+    test.wait(20);
+    assert_eq!(
+        test.world.borrow().tunnels[0].silent_questions,
+        0,
+        "a question can take seconds, so the packets have to come first"
+    );
+}
+
+#[test]
+fn a_device_in_another_network_uses_the_gateway_at_once() {
+    let mut test = Test::new();
+    let place = |text: &str| -> SocketAddr { text.parse().unwrap() };
+    let (home, virtual_one) = (place("192.168.1.5:7"), place("172.20.0.1:7"));
+    test.change(|world| world.tunnels[0].local = vec![home, virtual_one]);
+    test.wait(20);
+    test.change(|world| world.tunnels[0].local = vec![home]);
+    test.wait(4);
+    assert!(test.both(), "a virtual machine that stops is no move");
+    test.change(|world| world.tunnels[0].local = vec![place("10.9.9.9:7")]);
+    test.wait(3);
+    assert!(test.neither());
+    test.wait(20);
+    assert!(test.both());
 }
 
 #[test]

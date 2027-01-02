@@ -13,7 +13,9 @@ This project follows [Semantic Versioning](https://semver.org).
 - Test of the whole suite with systemd, reboots, ufw and packet capture: `integration-tests/full-tunnel.sh`.
 - `website/`: veil.tg11.org, with a form to request access to the TG11 gateway and an admin page (sign in with TG11) to review requests, add devices and see the gateway's clients.
 - Settings links on the website set up a device with a QR code, a `veil.conf` file and complete settings. The browser makes the private key, and the server never gets it. "Set up again" on the admin page replaces a device.
+- Website: a help page with the setup steps for iPhone, iPad, Android, Mac, Windows and Linux, and answers to common problems. Settings links show the steps for the device that was chosen, a button to copy the link while waiting, and what to do when a link was used, replaced or lost.
 - Device groups on the website's admin page: create, rename and delete groups, and move devices between them.
+- Website: a health page for the admin, which shows problems first: the gateway, the name service, the last backup, and when each device was last connected.
 - [Direct connections between Windows PCs](direct/README.md) of the same group, next to the WireGuard app. Off until someone turns it on, on each PC and on the gateway.
 - `deploy/backup/`: a daily backup of a gateway and its website, with steps to restore it.
 - `veil-restore` and [a guide](deploy/backup/RESTORE.md) to replace a lost gateway. Devices keep their settings. `integration-tests/restore.sh` practises it with made-up data.
@@ -29,6 +31,8 @@ This project follows [Semantic Versioning](https://semver.org).
 ### Fixed
 
 - `veil-backup` reports a failure when the website's database is missing, instead of leaving it out silently.
+- `veil-direct` goes back to the gateway within about 2 seconds when the PC changes to another network, instead of after 7 to 10.
+- `veil-direct` keeps a good direct path while the way to the gateway loses many packets.
 - Website: the limit for join requests counts a whole IPv6 /64 network as one sender, and the admin page always lists every device that has access.
 
 ### Changed
