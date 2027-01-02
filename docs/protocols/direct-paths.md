@@ -6,7 +6,7 @@ Version 1. A device asks the gateway where the other devices of its group are. `
 
 One TCP connection for each question, to the gateway's tunnel address, port 7765 unless configured. The question and the answer are each one line of JSON in UTF-8. The connection exists only inside the tunnel, so WireGuard encrypts it and proves who asks. A device must check that the connection really uses the tunnel, because the network it is in could use the same addresses.
 
-Without a usable answer, for whatever reason, a device keeps its state for at most 10 seconds and then uses only the gateway.
+Without a usable answer, for whatever reason, a device keeps its state for at most 10 seconds and then uses only the gateway. With an interval of more than 2.5 seconds, this is 4 intervals.
 
 ## Question
 
@@ -20,7 +20,9 @@ Without a usable answer, for whatever reason, a device keeps its state for at mo
 | `local` | Up to 4 places in the home network where the device can be reached. The gateway ignores addresses that are not private |
 | `heard` | Public keys of the devices from which direct packets arrived lately |
 
-By asking, a device agrees that the others in its group learn where it is. A device that has not asked for 4 intervals is no longer mentioned.
+By asking, a device agrees that the others in its group learn where it is. A device that has not asked for 10 seconds or 4 intervals, whichever is longer, plus one interval, is no longer mentioned.
+
+After a restart, the gateway closes the connection without an answer while the device hears one of its group that has not asked yet. Otherwise it would leave that one out, and end a path that works.
 
 ## Answer
 

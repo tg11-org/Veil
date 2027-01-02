@@ -20,7 +20,7 @@ fi
 logs=$(mktemp -d)
 trap 'rm -rf "$logs"' EXIT
 running=()
-for part in "Paths SameHome NoPath" "Groups Broken" "Failures"; do
+for part in "Paths SameHome NoPath" "Groups Broken" "Failures Restarts Moves"; do
   # shellcheck disable=SC2086
   run $part >"$logs/${#running[@]}" &
   running+=($!)
