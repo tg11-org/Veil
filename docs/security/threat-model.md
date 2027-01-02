@@ -56,7 +56,7 @@ DNSSEC proves that an answer came from the zone's owner and was not changed. Eve
 3. Never disable certificate validation, and offer no setting for it.
 4. Never log queries, destinations, packet contents or credentials by default.
 5. Send no telemetry.
-6. Never intercept TLS or install root certificates.
+6. Never intercept TLS or install root certificates. The one exception is [`veilrelay inspect`](https://github.com/tg11-org/Veil-Relay/blob/main/docs/inspect.md), with which the operator can watch a single device. It is off by default, is started for one named device and a limited time, and reads encrypted traffic only if somebody installed its certificate on that device.
 7. Never run an unauthenticated public proxy. A public resolver needs an explicit setting.
 8. Run with the least privilege that works, and keep management interfaces local.
 9. Store secrets outside configuration files, readable only by the service.
