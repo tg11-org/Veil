@@ -15,6 +15,7 @@ This project follows [Semantic Versioning](https://semver.org).
 - Settings links on the website set up a device with a QR code, a `veil.conf` file and complete settings. The browser makes the private key, and the server never gets it. "Set up again" on the admin page replaces a device.
 - Website: a help page with the setup steps for iPhone, iPad, Android, Mac, Windows and Linux, and answers to common problems. Settings links show the steps for the device that was chosen, a button to copy the link while waiting, and what to do when a link was used, replaced or lost.
 - Device groups on the website's admin page: create, rename and delete groups, and move devices between them.
+- Website: a health page for the admin, which shows problems first: the gateway, the name service, the last backup, and when each device was last connected.
 - [Direct connections between Windows PCs](direct/README.md) of the same group, next to the WireGuard app. Off until someone turns it on, on each PC and on the gateway.
 - `deploy/backup/`: a daily backup of a gateway and its website, with steps to restore it.
 

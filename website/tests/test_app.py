@@ -38,6 +38,9 @@ class FakeGateway:
                            "sent_bytes": 10, "seconds_since_handshake": 30}
                           for n in self.peers]}
 
+    def health(self):
+        raise GatewayError("unknown action")
+
     def add(self, name, key, group=None):
         if self.fail:
             raise GatewayError(self.fail)

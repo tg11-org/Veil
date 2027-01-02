@@ -1,9 +1,10 @@
 #!/usr/bin/python3 -I
-"""Runs veilrelay for the Veil website. Started by systemd for each connection.
+"""Runs veilrelay for the Veil website, and checks the server's health. Started by systemd for each connection.
 
 Reads one JSON command on stdin and writes one JSON answer on stdout:
 
   {"action": "status"}
+  {"action": "health"}
   {"action": "add", "name": "web-12-dana", "public_key": "...="}
   {"action": "add", "name": "web-12-dana", "public_key": "...=", "group": "dana"}
   {"action": "group", "name": "web-12-dana", "group": "dana"}
@@ -17,14 +18,28 @@ Reads one JSON command on stdin and writes one JSON answer on stdout:
 It only adds and removes clients whose name starts with "web-", so the website
 can never remove clients that were added by hand, or change their keys. It can
 put every client in a group or take it out, and change its hostname. Everything else is refused. Only the standard library is used.
+
+"health" changes nothing. It reports whether the services run, whether the name
+service answers, and how old the newest backup is. What it cannot find out is
+null, never a guess.
 """
 
 import json
+import os
 import re
 import subprocess
 import sys
+import time
 
 VEILRELAY = "/usr/bin/veilrelay"
+VEIL_UMBRA = "/usr/bin/veil-umbra"
+SYSTEMCTL = "/usr/bin/systemctl"
+BACKUPS = "/var/backups/veil"
+BACKUP = re.compile(r"^veil-.*\.tar\.gz\Z")
+UNITS = ("veilrelay.service", "veilrelay-direct.service", "veil-umbra.service",
+         "veil-umbra-names.path", "veil-backup.service", "veil-backup.timer")
+# A name that always exists.
+TEST_NAME = "example.com"
 NAME = re.compile(r"^web-[0-9]{1,9}(-[a-z0-9]+)*\Z")
 # Also clients added by hand. Cannot start with "-", so it is never an option.
 ANY_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}\Z")
@@ -83,6 +98,75 @@ def command(request):
     raise ValueError("unknown action")
 
 
+def output(args, timeout=10):
+    """What a command printed, or None if it did not run or finish."""
+    try:
+        return subprocess.run(args, capture_output=True, text=True, timeout=timeout, env=ENV,
+                              check=False).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def units():
+    """The state of each service, without the ones that systemd did not report."""
+    text = output([SYSTEMCTL, "show", "--property",
+                   "Id,LoadState,ActiveState,UnitFileState,ActiveEnterTimestampMonotonic",
+                   *UNITS])
+    found = {}
+    for block in (text or "").split("\n\n"):
+        unit = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
+        if unit.get("Id") not in UNITS or not unit.get("LoadState"):
+            continue
+        # Microseconds since the server started, or 0.
+        since = unit.get("ActiveEnterTimestampMonotonic", "")
+        since = int(since) / 1e6 if since.isdigit() else 0
+        found[unit["Id"]] = {
+            "installed": unit["LoadState"] != "not-found",
+            "active": unit.get("ActiveState") or None,
+            "starts_at_boot": unit.get("UnitFileState") == "enabled",
+            "active_seconds": max(0, int(time.monotonic() - since)) if since else None,
+        }
+    return found
+
+
+def umbra(*args, timeout=10):
+    try:
+        data = json.loads(output([VEIL_UMBRA, "--json", *args], timeout) or "null")["data"]
+    except (ValueError, KeyError, TypeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def dns():
+    """"answers" is None if that could not be tested."""
+    state = umbra("status").get("state")
+    answers = None
+    if state == "running":
+        # Shorter than a person waits for a page.
+        status = umbra("query", TEST_NAME, timeout=5).get("status")
+        # It may serve only the clients, and then refuses the server itself.
+        answers = None if status == "REFUSED" else status == "NOERROR"
+    return {"state": state, "answers": answers}
+
+
+def backup():
+    """veil-backup puts a file there only after checking it, so the newest file
+    is the last backup that worked. None if the folder cannot be read."""
+    try:
+        with os.scandir(BACKUPS) as entries:
+            times = [entry.stat().st_mtime for entry in entries if BACKUP.match(entry.name)]
+    except FileNotFoundError:
+        times = []
+    except OSError:
+        return None
+    return {"count": len(times),
+            "age_seconds": max(0, int(time.time() - max(times))) if times else None}
+
+
+def health():
+    return {"units": units(), "dns": dns(), "backup": backup()}
+
+
 def main():
     line = sys.stdin.buffer.readline(4097)
     try:
@@ -91,6 +175,8 @@ def main():
         request = json.loads(line)
         if not isinstance(request, dict):
             raise ValueError("the command is not an object")
+        if request.get("action") == "health":
+            return answer(True, data=health())
         args = command(request)
     except ValueError as error:
         return answer(False, error=str(error))

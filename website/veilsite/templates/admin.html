@@ -8,6 +8,8 @@
   <form method="post" action="/admin/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><span class="muted">Signed in as {{ admin.name }}</span> <button class="link" type="submit">Sign out</button></form>
 </section>
 
+<a class="verdict {{ health.level }}" href="/admin/health"><strong>{{ health.summary }}</strong> <span>See Veil's health</span></a>
+
 <section>
   <h2>Gateway</h2>
   {% if gateway_error %}

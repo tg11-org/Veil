@@ -21,6 +21,7 @@ from starlette.exceptions import HTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import db as dbmod
+from . import health as healthmod
 from .gateway import (Gateway, GatewayError, peer_name, valid_group, valid_hostname,
                       valid_public_key)
 from .oidc import Client as OidcClient
@@ -390,16 +391,44 @@ def create_app(settings: Settings, *, gateway: Optional[Gateway] = None,
         joins = database.all()
         by_peer = {join.peer_name: join for join in joins if join.peer_name}
         groups = members(gateway_status or {})
-        on_gateway = {peer["name"] for peer in (gateway_status or {}).get("peers", [])}
-        # Should never happen, but nobody would notice it otherwise.
-        left_behind = {join.id for join in joins if join.state in {"denied", "revoked"}
-                       and (join.peer_name or peer_name(join.id, join.name)) in on_gateway}
+        left_behind = without_access(joins, gateway_status)
         return page(request, "admin.html", admin=admin, csrf=request.session.get("csrf"),
                     gateway=gateway_status, gateway_error=gateway_error, joins=joins,
                     by_peer=by_peer, groups=groups, devices=DEVICES,
                     left_behind=left_behind,
+                    health=check_health(gateway_status, left_behind),
                     hostnames={p["name"]: p.get("hostname") or ""
                                for p in (gateway_status or {}).get("peers", [])})
+
+    def without_access(joins: list[dbmod.Request],
+                       status: Optional[dict[str, Any]]) -> set[int]:
+        """Denied and removed requests whose device is still on the gateway.
+        Should never happen, but nobody would notice it otherwise."""
+        on_gateway = {peer["name"] for peer in (status or {}).get("peers", [])}
+        return {join.id for join in joins if join.state in {"denied", "revoked"}
+                and (join.peer_name or peer_name(join.id, join.name)) in on_gateway}
+
+    def check_health(status: Optional[dict[str, Any]], left_behind: set[int]) -> healthmod.Health:
+        try:
+            server = gateway.health()
+        except GatewayError:
+            server = {}  # Everything about the server is then unknown.
+        return healthmod.assess(status, server, left_behind=len(left_behind))
+
+    @app.get("/admin/health", response_class=HTMLResponse)
+    def health_page(request: Request):
+        admin = admin_or_none(request)
+        if admin is None:
+            return RedirectResponse("/admin/login", status_code=303)
+        try:
+            status = gateway.status()
+        except GatewayError:
+            status = None
+        joins = database.all()
+        return page(request, "health.html", admin=admin,
+                    health=check_health(status, without_access(joins, status)),
+                    devices=healthmod.devices(status),
+                    names={join.peer_name: join.name for join in joins if join.peer_name})
 
     def members(status: dict[str, Any]) -> dict[str, list[str]]:
         """The clients of each group. Only the gateway stores groups, so a

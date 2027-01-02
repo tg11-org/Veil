@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Health · Veil{% endblock %}
+{% block webapp %}<link rel="manifest" href="/veil-admin.webmanifest">{% endblock %}
+{% set badges = {"problem": ("no", "Problem"), "unknown": ("pending", "Unknown"), "ok": ("ok", "Fine")} %}
+{% block content %}
+<section>
+  <p class="small"><a href="/admin">Back to Admin</a></p>
+  <div class="row spread">
+    <h1>{{ health.summary }}</h1>
+    <a class="button ghost" href="/admin/health">Check again</a>
+  </div>
+  <ul class="checks">
+  {% for c in health.checks %}
+    <li class="card">
+      <h3>{{ c.title }} <span class="badge {{ badges[c.level][0] }}">{{ badges[c.level][1] }}</span></h3>
+      <p class="muted">{% if c.age is not none %}<strong>Last one: {{ c.age | ago }}.</strong> {% endif %}{{ c.detail }}</p>
+    </li>
+  {% endfor %}
+  </ul>
+</section>
+
+<section>
+  <h2>Devices</h2>
+  {% if devices is none %}
+    <p class="muted">Unknown. The gateway lists its devices only while it runs.</p>
+  {% else %}
+    <p class="muted small">{{ devices | selectattr("connected") | list | length }} of {{ devices | length }} connected in the last 3 minutes. A phone that is asleep or has Veil turned off is not a problem. Times and data count from the last start of the gateway{% if health.gateway_seconds is not none %}, {{ health.gateway_seconds | ago }}{% endif %}, or from when the device was added.</p>
+    <table>
+      <thead><tr><th>Device</th><th>Last connected</th><th>Data used</th></tr></thead>
+      <tbody>
+      {% for p in devices %}
+        <tr>
+          <td><span class="dot {{ 'on' if p.connected }}"></span> {% if p.name in names %}{{ names[p.name] }}{% else %}<span class="mono">{{ p.name }}</span>{% endif %}{% if p.hostname %} <span class="muted small">{{ p.hostname }}.{{ settings.device_zone }}</span>{% endif %}</td>
+          <td>{% if p.connected %}Connected{% elif p.seconds_since_handshake is none %}<span class="muted">Not since the start</span>{% else %}{{ p.seconds_since_handshake | ago }}{% endif %}</td>
+          <td>{{ (p.received_bytes + p.sent_bytes) | size }} <span class="muted small split">{{ p.sent_bytes | size }} down, {{ p.received_bytes | size }} up</span></td>
+        </tr>
+      {% else %}
+        <tr><td colspan="3" class="muted">No devices yet.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  {% endif %}
+  <p class="muted small">Veil counts how much data a device used, not what it was. This page does not show or store which sites anyone visits.</p>
+</section>
+{% endblock %}
