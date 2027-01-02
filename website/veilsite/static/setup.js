@@ -78,12 +78,14 @@
     byId("without-key").hidden = true;
     byId("with-key").hidden = false;
     byId("forget-row").hidden = false;
+    byId("settings").open = false;
 
     byId("copy").addEventListener("click", async () => {
       try {
         await navigator.clipboard.writeText(text);
         byId("copied").textContent = "Copied.";
       } catch (error) {
+        byId("settings").open = true;
         getSelection().selectAllChildren(config);
         byId("copied").textContent = "Selected. Copy it with your keyboard or menu.";
       }
